@@ -122,6 +122,7 @@ impl TreasuryContract {
             .set(&DataKey::Threshold, &new_threshold);
         env.events()
             .publish((Symbol::new(&env, "threshold_updated"),), new_threshold);
+        env.events().publish((Symbol::new(&env, "update_threshold_deprecated"),), new_threshold);
         Self::verify_invariants(env)?;
         Ok(())
     }

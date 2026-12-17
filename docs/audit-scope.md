@@ -367,3 +367,11 @@ until the engineering team has shipped or scheduled a fix.
 | Version | Author | Note |
 |---|---|---|
 | v1 | this PR | Initial RFP, scoped strictly to SECURITY.md in-scope definitions + the named fund-safety backlog issues. |
+
+
+## Supporting-contract follow-up
+
+The [supporting-contract threat model](security/supporting-contracts-threat-model.md) inventories
+assets, authority, state machines, and review priorities for contracts outside
+the current external audit engagement. It is follow-up material, not an
+expansion of the audit scope or a claim that those contracts have been audited.
