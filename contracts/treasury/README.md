@@ -440,20 +440,9 @@ capped at 20 items. Zero limit, empty lists and past-end offsets return an empty
 vector. Saturating addition handles large offsets safely. Removal preserves the
 relative ordering of remaining tokens.
 
-### Paginated disputes
+### Timelock delay setter
 
-`get_disputes_by_settlement_page(settlement_id, start, limit)` returns at most
-50 records in insertion/ID order. Start is a zero-based offset; zero limit,
-unknown settlement or a past-end start returns an empty vector. Saturating bounds
-handle very large input values. `get_disputes_by_settlement` is the legacy full
-vector reader retained for compatibility.
-
-### Pending signer-change pagination
-
-Already available: `list_pending_signer_changes(start_after, limit)` uses an
-exclusive proposal-ID cursor (pass 0 initially), returns only Pending proposals
-in ascending ID order, and caps the output at 50. Use the last returned ID as the
-next cursor. Executed/cancelled proposals are omitted; zero limit returns an empty
-page. It scans historical IDs to find pending proposals, so the cap bounds the
-returned page rather than the total historical scan cost. This change confirms
-the existing ABI and deliberately preserves its cursor semantics.
+`set_timelock_delay(admin, seconds)` requires the stored administrator's
+signature. The inclusive range is 3,600–2,592,000 seconds (one hour–30 days).
+It affects future proposals; already stored `executable_at` timestamps remain
+unchanged. Emits `timelock_delay_updated` with `(old_seconds, new_seconds)`.

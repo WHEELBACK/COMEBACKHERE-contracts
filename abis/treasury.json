@@ -87,7 +87,7 @@
     "withdraw",
     "withdraw_all",
     "get_allowed_tokens_page",
-    "get_disputes_by_settlement_page"
+    "set_timelock_delay"
   ],
   "events": [
     "admin",
