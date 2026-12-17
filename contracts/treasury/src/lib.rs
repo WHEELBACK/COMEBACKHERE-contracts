@@ -95,6 +95,36 @@ impl TreasuryContract {
             .extend_ttl(MIN_TTL_LEDGERS, TARGET_TTL_LEDGERS);
         Ok(())
     }
+
+    /// Returns whether `signer` has already approved the settlement `settlement_id`
+    /// (#1170). Lightweight read so clients do not have to load and scan the full
+    /// `Settlement` record. Errors with `SettlementNotFound` for unknown ids.
+    pub fn has_signer_approved(
+        env: Env,
+        settlement_id: u64,
+        signer: Address,
+    ) -> Result<bool, TreasuryError> {
+        settlements::has_signer_approved(env, settlement_id, signer)
+    }
+
+    /// Returns a page of the signer list starting at `start` with at most `limit`
+    /// entries (#1171). Ordering is stable (insertion order of `SignerList`).
+    /// `get_all_signers` remains available for compatibility.
+    pub fn get_all_signers_page(env: Env, start: u32, limit: u32) -> Vec<Address> {
+        signers::get_all_signers_page(env, start, limit)
+    }
+
+    /// Proposes several settlements in a single transaction (#1172), bounded by
+    /// `MAX_BATCH_SIZE`. Requires signer auth once and validates each item's
+    /// amount and compliance gate. Emits `settlement_proposed` per created
+    /// settlement.
+    pub fn batch_propose_settlements(
+        env: Env,
+        signer: Address,
+        items: Vec<(Address, i128)>,
+    ) -> Result<Vec<u64>, TreasuryError> {
+        settlements::batch_propose_settlements(env, signer, items)
+    }
 }
 
 /// Maximum number of tokens allowed in the allowlist to prevent unbounded storage growth.
