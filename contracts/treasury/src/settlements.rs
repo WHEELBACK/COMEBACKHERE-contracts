@@ -121,6 +121,75 @@ impl TreasuryContract {
     ) -> Result<u64, TreasuryError> {
         propose(env, signer, merchant_address, amount, token, 0)
     }
+
+    /// Proposes several settlements in one transaction, bounded by `MAX_BATCH_SIZE`.
+    /// Signer auth is required once for the whole batch. Each item is validated
+    /// (amount and compliance gate when `ComplianceId` is set) before any settlement
+    /// is written, so an invalid item rolls back the entire batch.
+    /// Panics: `ContractPaused`, `UnauthorizedSigner`.
+    /// Errors: `BatchTooLarge`, `InvalidAmount`, `ArithmeticOverflow`, `ComplianceCheckFailed`.
+    /// Emits: `settlement_proposed` for each created settlement.
+    pub fn batch_propose_settlements(
+        env: Env,
+        signer: Address,
+        items: Vec<(Address, i128, u64)>,
+    ) -> Result<Vec<u64>, TreasuryError> {
+        require_not_paused(&env);
+        require_authorized_signer(&env, &signer);
+        if items.len() > MAX_BATCH_SIZE {
+            return Err(TreasuryError::BatchTooLarge);
+        }
+        let compliance_id = env
+            .storage()
+            .instance()
+            .get::<DataKey, Address>(&DataKey::ComplianceId);
+        // Validate every item up front so a bad item rolls back the whole batch.
+        for item in items.iter() {
+            let (merchant_address, amount, _) = item;
+            if amount <= 0 {
+                return Err(TreasuryError::InvalidAmount);
+            }
+            if let Some(ref compliance_id) = compliance_id {
+                ComplianceClient::new(&env, compliance_id)
+                    .require_allowed_for_treasury(&merchant_address)?;
+            }
+        }
+        let mut count: u64 = env
+            .storage()
+            .instance()
+            .get(&DataKey::SettlementCount)
+            .unwrap_or(0);
+        let mut created = Vec::new(&env);
+        for item in items.iter() {
+            let (merchant_address, amount, execution_deadline) = item;
+            let id = count
+                .checked_add(1)
+                .ok_or(TreasuryError::ArithmeticOverflow)?;
+            let mut approvals = Vec::new(&env);
+            let mut weight = 0u32;
+            record_approval(&env, &mut approvals, &mut weight, &signer);
+            let settlement = Settlement {
+                id,
+                merchant_address,
+                amount,
+                approvals,
+                approval_weight: weight,
+                status: SettlementStatus::Pending,
+                hold_reason: SettlementHoldReason::None,
+                proposed_at: env.ledger().timestamp(),
+                execution_deadline,
+                token: MaybeAddress::None,
+            };
+            write_settlement(&env, id, &settlement);
+            push_merchant_settlement(&env, &settlement.merchant_address, id);
+            env.events()
+                .publish((Symbol::new(&env, "settlement_proposed"), id), settlement);
+            created.push_back(id);
+            count = id;
+        }
+        env.storage().instance().set(&DataKey::SettlementCount, &count);
+        Ok(created)
+    }
 }
 
 /// Shared body of `propose_settlement` and `propose_settlement_with_token`: the
@@ -310,6 +379,52 @@ impl TreasuryContract {
             // missing settlement IDs are silently skipped
         }
         Ok(approved)
+    }
+
+    /// Revokes `signer`'s approval on multiple settlements in one call, bounded by
+    /// `MAX_BATCH_SIZE`. Mirrors `batch_approve_settlements`'s skip semantics: IDs that
+    /// don't exist, aren't `Pending`, or that `signer` has not approved are silently
+    /// skipped rather than aborting the whole batch, so a single bad ID never rolls back
+    /// the others' revocations. Duplicate IDs are handled idempotently — the second
+    /// occurrence finds no remaining approval and is skipped.
+    /// Panics: `ContractPaused`, `UnauthorizedSigner`.
+    /// Errors: `BatchTooLarge`, `WeightOverflow`.
+    /// Emits: `settlement_approval_revoked` for each settlement actually revoked.
+    pub fn batch_revoke_approvals(
+        env: Env,
+        signer: Address,
+        ids: Vec<u64>,
+    ) -> Result<Vec<Settlement>, TreasuryError> {
+        require_not_paused(&env);
+        require_authorized_signer(&env, &signer);
+        if ids.len() > MAX_BATCH_SIZE {
+            return Err(TreasuryError::BatchTooLarge);
+        }
+        let mut revoked = Vec::new(&env);
+        for id in ids.iter() {
+            let settlement_opt: Option<Settlement> =
+                env.storage().persistent().get(&DataKey::Settlement(id));
+            if let Some(mut settlement) = settlement_opt {
+                if settlement.status == SettlementStatus::Pending
+                    && revoke_signer_approval(
+                        &env,
+                        &mut settlement.approvals,
+                        &mut settlement.approval_weight,
+                        &signer,
+                    )
+                {
+                    write_settlement(&env, id, &settlement);
+                    env.events().publish(
+                        (Symbol::new(&env, "settlement_approval_revoked"), id),
+                        (signer.clone(), settlement.clone()),
+                    );
+                    revoked.push_back(settlement);
+                }
+                // non-pending settlements and settlements without an approval are skipped
+            }
+            // missing settlement IDs are silently skipped
+        }
+        Ok(revoked)
     }
 
     /// Approves a pending settlement with a `partial_amount` cap; accumulates `signer`'s weight.
@@ -1120,6 +1235,22 @@ impl TreasuryContract {
     /// Returns the signers who have approved `settlement_id` and the summed approval weight,
     /// excluding approvals no longer active (see `approval_is_active`).
     /// Errors: `SettlementNotFound`.
+    /// Returns whether `signer` has already approved `settlement_id`, without
+    /// requiring clients to load and scan the full `Settlement` record.
+    /// Errors: `SettlementNotFound`.
+    pub fn has_signer_approved(
+        env: Env,
+        settlement_id: u64,
+        signer: Address,
+    ) -> Result<bool, TreasuryError> {
+        let settlement: Settlement = env
+            .storage()
+            .persistent()
+            .get(&DataKey::Settlement(settlement_id))
+            .ok_or(TreasuryError::SettlementNotFound)?;
+        Ok(settlement.approvals.contains(&signer))
+    }
+
     pub fn get_approvals(
         env: Env,
         settlement_id: u64,

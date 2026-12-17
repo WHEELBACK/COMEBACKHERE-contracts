@@ -127,21 +127,75 @@ impl TreasuryContract {
     }
 
     /// Pauses the contract, blocking all state-mutating operations except admin functions (admin-only).
+    /// Records the ledger timestamp of the pause (preserving the original timestamp on a
+    /// double pause) and clears any previously stored pause reason.
     /// Emits: `treasury_paused`.
     pub fn pause(env: Env, admin: Address) {
         require_admin(&env, &admin);
+        let already_paused: bool = env
+            .storage()
+            .instance()
+            .get(&DataKey::Paused)
+            .unwrap_or(false);
         env.storage().instance().set(&DataKey::Paused, &true);
+        if !already_paused {
+            env.storage()
+                .instance()
+                .set(&DataKey::PausedAt, &env.ledger().timestamp());
+        }
+        env.storage().instance().remove(&DataKey::PauseReason);
         env.events()
             .publish((Symbol::new(&env, "treasury_paused"),), admin);
     }
 
+    /// Pauses the contract and records a short reason (admin-only, #1175).
+    /// Records the ledger timestamp of the pause (preserving the original timestamp on a
+    /// double pause).
+    /// Emits: `treasury_paused` (with the reason) and `treasury_pause_reason`.
+    pub fn pause_with_reason(env: Env, admin: Address, reason: Symbol) {
+        require_admin(&env, &admin);
+        let already_paused: bool = env
+            .storage()
+            .instance()
+            .get(&DataKey::Paused)
+            .unwrap_or(false);
+        env.storage().instance().set(&DataKey::Paused, &true);
+        if !already_paused {
+            env.storage()
+                .instance()
+                .set(&DataKey::PausedAt, &env.ledger().timestamp());
+        }
+        env.storage()
+            .instance()
+            .set(&DataKey::PauseReason, &reason.clone());
+        env.events()
+            .publish((Symbol::new(&env, "treasury_paused"),), admin.clone());
+        env.events().publish(
+            (Symbol::new(&env, "treasury_pause_reason"),),
+            (admin, reason),
+        );
+    }
+
     /// Resumes normal operations after a pause (admin-only).
+    /// Clears the stored pause reason and paused-at timestamp.
     /// Emits: `treasury_unpaused`.
     pub fn unpause(env: Env, admin: Address) {
         require_admin(&env, &admin);
         env.storage().instance().set(&DataKey::Paused, &false);
+        env.storage().instance().remove(&DataKey::PauseReason);
+        env.storage().instance().remove(&DataKey::PausedAt);
         env.events()
             .publish((Symbol::new(&env, "treasury_unpaused"),), admin);
+    }
+
+    /// Returns the reason recorded when the treasury was paused, if any (#1175).
+    pub fn get_pause_reason(env: Env) -> Option<Symbol> {
+        env.storage().instance().get(&DataKey::PauseReason)
+    }
+
+    /// Returns the ledger timestamp at which the treasury was paused, if any (#1176).
+    pub fn get_paused_at(env: Env) -> Option<u64> {
+        env.storage().instance().get(&DataKey::PausedAt)
     }
 
     /// Returns the current multisig approval threshold.
@@ -383,5 +437,93 @@ mod upgrade_tests {
         let hash = BytesN::from_array(&env, &[7u8; 32]);
         let attacker = Address::generate(&env);
         client.upgrade(&attacker, &hash);
+    }
+}
+
+#[cfg(test)]
+mod admin_transfer_tests {
+    use super::*;
+    use soroban_sdk::testutils::{Address as _, Events, Ledger};
+    use soroban_sdk::{vec, IntoVal};
+
+    fn setup() -> (Env, TreasuryContractClient<'static>, Address) {
+        let env = Env::default();
+        env.mock_all_auths();
+        let contract_id = env.register_contract(None, TreasuryContract);
+        let client = TreasuryContractClient::new(&env, &contract_id);
+        let admin = Address::generate(&env);
+        env.storage().instance().set(&DataKey::Admin, &admin);
+        (env, client, admin)
+    }
+
+    #[test]
+    fn two_step_admin_handover_end_to_end() {
+        let (env, client, admin) = setup();
+        let new_admin = Address::generate(&env);
+
+        assert_eq!(client.get_admin(), admin);
+        assert_eq!(client.get_pending_admin(), None);
+
+        // Step 1: current admin proposes the handover.
+        client.transfer_admin(&admin, &new_admin, &3600);
+        let pending = client.get_pending_admin().expect("pending admin set");
+        assert_eq!(pending.0, new_admin);
+        assert_eq!(pending.1, env.ledger().timestamp() + 3600);
+        // Admin is unchanged until the nominee accepts.
+        assert_eq!(client.get_admin(), admin);
+
+        // Step 2: nominee accepts; admin moves and the pending slot is cleared.
+        client.accept_admin(&new_admin);
+        assert_eq!(client.get_admin(), new_admin);
+        assert_eq!(client.get_pending_admin(), None);
+
+        // `admin_transferred` event was emitted with the new admin.
+        let events = env.events().all();
+        let expected = vec![
+            &env,
+            (
+                client.address.clone(),
+                (Symbol::new(&env, "admin_transferred"),).into_val(&env),
+                new_admin.clone().into_val(&env),
+            ),
+        ];
+        assert!(events.contains(&expected.get(0).unwrap()));
+    }
+
+    #[test]
+    fn cancel_transfer_admin_clears_pending_proposal() {
+        let (env, client, admin) = setup();
+        let new_admin = Address::generate(&env);
+
+        client.transfer_admin(&admin, &new_admin, &3600);
+        assert!(client.get_pending_admin().is_some());
+
+        client.cancel_transfer_admin(&admin);
+        assert_eq!(client.get_pending_admin(), None);
+        assert_eq!(client.get_admin(), admin);
+
+        // Accepting after cancellation fails with NoPendingAdmin.
+        let res = client.try_accept_admin(&new_admin);
+        assert_eq!(res, Err(Ok(TreasuryError::NoPendingAdmin)));
+    }
+
+    #[test]
+    fn expired_proposal_is_rejected_and_treated_as_absent() {
+        let (env, client, admin) = setup();
+        let new_admin = Address::generate(&env);
+
+        client.transfer_admin(&admin, &new_admin, &100);
+        assert!(client.get_pending_admin().is_some());
+
+        // Advance the ledger past the expiry.
+        env.ledger().set_timestamp(env.ledger().timestamp() + 101);
+
+        // Expired proposals are treated as absent by the getter.
+        assert_eq!(client.get_pending_admin(), None);
+
+        // Accepting an expired proposal is rejected with NoPendingAdmin.
+        let res = client.try_accept_admin(&new_admin);
+        assert_eq!(res, Err(Ok(TreasuryError::NoPendingAdmin)));
+        assert_eq!(client.get_admin(), admin);
     }
 }
