@@ -385,3 +385,33 @@ stop reading at that count.
    blocklist root with `set_blocklist_root`.
 5. **Unpause** with `unpause --admin $ADMIN` once resolved; `get_pause_reason`
    then returns `None`.
+
+## Upgrades
+
+`upgrade(new_wasm_hash: BytesN<32>)` requires the stored administrator’s
+authorization and replaces the current contract WASM. It emits
+`("compliance_upgraded",)` with the administrator address as data. An
+uninitialized contract returns `Unauthorized`; operators cannot authorize an
+upgrade. Storage and the schema marker are preserved. After deploying compatible
+code, use the existing admin-authenticated `migrate(admin)` flow if that version
+requires migration; an upgrade does not run it automatically.
+
+## Operator pagination
+
+`get_operators_page(start: u32, limit: u32) -> Vec<Address>` is a public read.
+It returns a window in insertion order, which removals preserve; re-adding a
+removed operator appends it. The set is capped at `MAX_OPERATORS` (10), so no
+response can exceed that cap. Zero limit and past-end starts return an empty
+vector; overflowing `start + limit` saturates. Changes to the set between calls
+can shift offsets, so enumerate against a consistent state when needed.
+
+## Tracked-address pagination
+
+`get_tracked_addresses_page(admin: Address, start: u64, limit: u64)` returns
+`Vec<Address>` using the same paged index and cursor rules as
+`export_snapshot_page`, without returning `AddressState`. It deliberately retains
+the existing admin-authenticated visibility rather than introducing public
+enumeration. Addresses follow first-tracked insertion order, including historical
+entries whose status has changed. Zero limit or a start at/past the tracked count
+returns an empty vector; addition saturates at the count. The index is bounded by
+`MAX_TRACKED_ADDRESSES` (2,000); reads do not add entries or bypass this cap.

@@ -360,3 +360,12 @@ failure. Discriminants are treated as part of the public ABI: new variants are
 appended, never inserted, and existing values are never reused. Unit tests in
 the storage-layout suite cover each variant's trigger path, and the error
 mapping is exercised alongside the TTL tests above.
+
+### Compliance address refresh
+
+Writes already bump `Allowed`, `Blocked`, `AllowedUntil`, `BlockedUntil`, and
+`BlockReason` through `bump_persistent_ttl`. Stored-admin authenticated
+`refresh_ttl(admin, address)` now refreshes those existing keys for otherwise
+untouched records. It uses the existing threshold 1,000 and target 10,000 ledgers,
+does not create missing entries, and does not change logical expiry timestamps.
+Schedule refresh before archival; archived keys still require restoration.

@@ -247,6 +247,7 @@ impl TreasuryContract {
             registered.require_auth();
         }
 
+        let admin: Address = env.storage().instance().get(&DataKey::Admin).ok_or(TreasuryError::Unauthorized)?;
         // 4. Transfer the full on-chain balance to the recovery address.
         let treasury = env.current_contract_address();
         let token_client = token::Client::new(&env, &token_contract);
@@ -258,9 +259,13 @@ impl TreasuryContract {
         // 5. Emit a HIGH-SEVERITY event for monitoring and audit.
         env.events().publish(
             (Symbol::new(&env, "emergency_withdraw"),),
-            (recovery_address, balance),
+            (recovery_address.clone(), balance),
         );
 
+        env.events().publish(
+            (Symbol::new(&env, "emergency_withdraw_details"),),
+            (admin, token_contract, recovery_address, balance),
+        );
         Ok(())
     }
 }

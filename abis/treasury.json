@@ -85,7 +85,9 @@
     "upgrade",
     "vote_dispute_resolution",
     "withdraw",
-    "withdraw_all"
+    "withdraw_all",
+    "get_allowed_tokens_page",
+    "set_timelock_delay"
   ],
   "events": [
     "admin",

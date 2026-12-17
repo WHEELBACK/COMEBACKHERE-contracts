@@ -13,6 +13,7 @@ use crate::validation::{require_admin, require_not_paused};
 use crate::{
     DataKey, Invoice, InvoiceContract, InvoiceContractArgs, InvoiceContractClient, InvoiceError,
     InvoiceStatus, MaybeAddress, NetRefund, MAX_BATCH_SIZE,
+    refund_request_index_add, refund_request_index_remove, MAX_PAGE_LIMIT,
 };
 use soroban_sdk::{contractimpl, Address, Env, Vec};
 
