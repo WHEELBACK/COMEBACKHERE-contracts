@@ -296,7 +296,7 @@ pub fn record_total_refunded(env: &Env, gross_amount: i128) -> Result<i128, Invo
     env.storage().persistent().set(&key, &total);
     env.storage()
         .persistent()
-        .extend_ttl(&key, crate::invoice::PERSISTENT_TTL_THRESHOLD, crate::invoice::PERSISTENT_TTL_EXTEND_TO);
+        .extend_ttl(&key, crate::invoice::INVOICE_TTL_THRESHOLD, crate::invoice::INVOICE_TTL_EXTEND_TO);
     Ok(total)
 }
 
