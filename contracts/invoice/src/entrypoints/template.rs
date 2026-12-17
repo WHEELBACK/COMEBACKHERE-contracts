@@ -93,6 +93,41 @@ impl InvoiceContract {
 
     /// Return one page of `merchant`'s templates in creation order, skipping the
     /// first `start` entries. `limit` is capped at [`TEMPLATE_PAGE_LIMIT`].
+    /// Returns an empty vector when `start` is at or past the end of the index.
+    pub fn get_invoice_template_page(
+        env: Env,
+        merchant: Address,
+        start: u64,
+        limit: u64,
+    ) -> Vec<InvoiceTemplate> {
+        let capped = core::cmp::min(limit, TEMPLATE_PAGE_LIMIT as u64);
+        let ids: Vec<u64> = env
+            .storage()
+            .persistent()
+            .get(&DataKey::MerchantTemplates(merchant))
+            .unwrap_or_else(|| Vec::new(&env));
+
+        let mut page = Vec::new(&env);
+        if start >= ids.len() as u64 || capped == 0 {
+            return page;
+        }
+        for id in ids.iter().skip(start as usize) {
+            if (page.len() as u64) >= capped {
+                break;
+            }
+            if let Some(template) = env
+                .storage()
+                .persistent()
+                .get::<DataKey, InvoiceTemplate>(&DataKey::Template(id))
+            {
+                page.push_back(template);
+            }
+        }
+        page
+    }
+
+    /// Return one page of `merchant`'s templates in creation order, skipping the
+    /// first `start` entries. `limit` is capped at [`TEMPLATE_PAGE_LIMIT`].
     pub fn list_templates_by_merchant(
         env: Env,
         merchant: Address,
