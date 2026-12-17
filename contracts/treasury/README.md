@@ -434,3 +434,8 @@ locked out by a mistyped or compromised successor address.
 | Legacy entrypoint | Status | Replacement |
 | --- | --- | --- |
 | `update_threshold` | Deprecated; still emits `threshold_updated` and `update_threshold_deprecated` | `propose_signer_change(UpdateThreshold(..))`, then `execute_signer_change` after the delay |
+
+`get_allowed_tokens_page(start, limit)` returns the insertion-ordered allowlist,
+capped at 20 items. Zero limit, empty lists and past-end offsets return an empty
+vector. Saturating addition handles large offsets safely. Removal preserves the
+relative ordering of remaining tokens.
