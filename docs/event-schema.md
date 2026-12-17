@@ -266,6 +266,7 @@ Source: `contracts/treasury/src/{lib,settlements,disputes,deposits,holds,signers
 | `treasury_paused` | `(Symbol,)` | `Address` (admin) | `pause`, `pause_with_reason` |
 | `treasury_pause_reason_set` | `(Symbol,)` | `(Address, Symbol)` — `(admin, reason)` | `pause_with_reason` (#1175; companion event carrying the short pause reason; `treasury_paused` keeps its `Address` payload unchanged for backward compatibility) |
 | `treasury_unpaused` | `(Symbol,)` | `Address` (admin) | `unpause` |
+| `treasury_upgraded` | `(Symbol,)` | `Address` (admin) | `upgrade` |
 | `withdrawal_limit_set` | `(Symbol,)` | `(i128, u64)` — `(limit, window_secs)` | `set_withdrawal_limit` |
 | `settlement_proposed` | `(Symbol, id: u64)` | `Settlement` | `propose_settlement`, `propose_partial_settlement` |
 | `settlement_approved` | `(Symbol, settlement_id: u64)` | `Settlement` | `approve_settlement`, `batch_approve_settlements` (per settlement) |

@@ -42,6 +42,7 @@
     "get_pending_settlements_page",
     "get_role",
     "get_rotation",
+    "get_schema_version",
     "get_settlement",
     "get_settlement_expiry",
     "get_settlements_by_merchant",
@@ -81,6 +82,7 @@
     "unpause",
     "update_merchant_payout_address",
     "update_threshold",
+    "upgrade",
     "vote_dispute_resolution",
     "withdraw",
     "withdraw_all"
@@ -131,6 +133,7 @@
     "treasury_initialized",
     "treasury_paused",
     "treasury_unpaused",
+    "treasury_upgraded",
     "withdraw",
     "withdrawal_limit_set"
   ]

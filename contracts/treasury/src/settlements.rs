@@ -18,6 +18,34 @@ const MAX_BATCH_SIZE: u32 = 50;
 /// Older entries are dropped (FIFO) once this cap is reached to prevent unbounded
 /// storage growth while still keeping a useful audit trail.
 const MAX_PAYOUT_HISTORY: u32 = 10;
+
+/// TTL threshold (in ledgers) below which a settlement storage entry is extended
+/// on write-adjacent paths (#1166). Mirrors the dispute TTL constants.
+pub(crate) const SETTLEMENT_TTL_THRESHOLD: u32 = 100_000;
+
+/// TTL (in ledgers) that settlement storage entries are extended to (#1166).
+pub(crate) const SETTLEMENT_TTL_EXTEND_TO: u32 = 200_000;
+
+/// Extends the TTL of a settlement's persistent entry (and its hold-expiry entry,
+/// if present) so long-pending settlements cannot archive from elapsed time (#1166).
+fn bump_settlement_entry_ttl(env: &Env, settlement_id: u64) {
+    let settlement_key = DataKey::Settlement(settlement_id);
+    if env.storage().persistent().has(&settlement_key) {
+        env.storage().persistent().extend_ttl(
+            &settlement_key,
+            SETTLEMENT_TTL_THRESHOLD,
+            SETTLEMENT_TTL_EXTEND_TO,
+        );
+    }
+    let hold_key = DataKey::HoldExpiry(settlement_id);
+    if env.storage().persistent().has(&hold_key) {
+        env.storage().persistent().extend_ttl(
+            &hold_key,
+            SETTLEMENT_TTL_THRESHOLD,
+            SETTLEMENT_TTL_EXTEND_TO,
+        );
+    }
+}
 /// Whether any settlement is still `Pending`. Stops at the first one found.
 fn has_pending_settlement(env: &Env) -> bool {
     let count: u64 = env
@@ -212,6 +240,7 @@ fn propose(
         token,
     };
     write_settlement(&env, id, &settlement);
+    bump_settlement_entry_ttl(&env, id);
     env.storage().instance().set(&DataKey::SettlementCount, &id);
     push_merchant_settlement(&env, &settlement.merchant_address, id);
     env.events()
@@ -258,6 +287,7 @@ impl TreasuryContract {
             &signer,
         );
         write_settlement(&env, settlement_id, &settlement);
+        bump_settlement_entry_ttl(&env, settlement_id);
         env.events().publish(
             (Symbol::new(&env, "settlement_approved"), settlement_id),
             settlement.clone(),
@@ -296,6 +326,7 @@ impl TreasuryContract {
             return Err(TreasuryError::ApprovalNotFound);
         }
         write_settlement(&env, settlement_id, &settlement);
+        bump_settlement_entry_ttl(&env, settlement_id);
         env.events().publish(
             (
                 Symbol::new(&env, "settlement_approval_revoked"),
@@ -766,10 +797,34 @@ impl TreasuryContract {
         }
         settlement.status = SettlementStatus::Cancelled;
         write_settlement(&env, settlement_id, &settlement);
+        bump_settlement_entry_ttl(&env, settlement_id);
         env.events().publish(
             (Symbol::new(&env, "settlement_cancelled"), settlement_id),
             settlement,
         );
+        Ok(())
+    }
+
+    /// Admin-callable TTL bump for a settlement record that has not been touched
+    /// by any write-adjacent path recently (#1166). Extends the TTL of
+    /// `DataKey::Settlement(settlement_id)` (and `DataKey::HoldExpiry(settlement_id)`
+    /// when present) so the record cannot archive from elapsed time.
+    /// Panics: `Unauthorized`.
+    /// Errors: `SettlementNotFound`.
+    pub fn bump_settlement_ttl(
+        env: Env,
+        admin: Address,
+        settlement_id: u64,
+    ) -> Result<(), TreasuryError> {
+        require_admin(&env, &admin);
+        if !env
+            .storage()
+            .persistent()
+            .has(&DataKey::Settlement(settlement_id))
+        {
+            return Err(TreasuryError::SettlementNotFound);
+        }
+        bump_settlement_entry_ttl(&env, settlement_id);
         Ok(())
     }
 

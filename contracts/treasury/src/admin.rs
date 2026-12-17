@@ -2,7 +2,7 @@ use crate::{
     require_admin, DataKey, TreasuryContract, TreasuryContractArgs, TreasuryContractClient,
     TreasuryError,
 };
-use soroban_sdk::{contractimpl, Address, Env, Symbol};
+use soroban_sdk::{contractimpl, Address, BytesN, Env, Symbol};
 
 /// Role identifiers used for granular authorization on parameter-modifying entrypoints.
 pub const ROLE_ADMIN: u32 = 0;
@@ -395,6 +395,48 @@ impl TreasuryContract {
             }
             _ => None,
         }
+    }
+
+    /// Upgrades the contract's wasm in place to `new_wasm_hash` (admin-only, #1167).
+    /// Emits: `treasury_upgraded`.
+    pub fn upgrade(env: Env, admin: Address, new_wasm_hash: BytesN<32>) {
+        require_admin(&env, &admin);
+        env.deployer()
+            .update_current_contract_wasm(new_wasm_hash);
+        env.events()
+            .publish((Symbol::new(&env, "treasury_upgraded"),), admin);
+    }
+}
+
+#[cfg(test)]
+mod upgrade_tests {
+    use crate::{TreasuryContract, TreasuryContractClient};
+    use soroban_sdk::{testutils::Address as _, Address, BytesN, Env};
+
+    fn setup() -> (Env, TreasuryContractClient<'static>, Address) {
+        let env = Env::default();
+        env.mock_all_auths();
+        let contract_id = env.register_contract(None, TreasuryContract);
+        let client = TreasuryContractClient::new(&env, &contract_id);
+        let admin = Address::generate(&env);
+        client.initialize(&admin, &1u32, &0u64);
+        (env, client, admin)
+    }
+
+    #[test]
+    fn upgrade_succeeds_for_admin() {
+        let (env, client, admin) = setup();
+        let hash = BytesN::from_array(&env, &[7u8; 32]);
+        client.upgrade(&admin, &hash);
+    }
+
+    #[test]
+    #[should_panic]
+    fn upgrade_rejects_unauthorized_caller() {
+        let (env, client, _admin) = setup();
+        let hash = BytesN::from_array(&env, &[7u8; 32]);
+        let attacker = Address::generate(&env);
+        client.upgrade(&attacker, &hash);
     }
 }
 
