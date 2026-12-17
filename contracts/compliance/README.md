@@ -395,3 +395,12 @@ uninitialized contract returns `Unauthorized`; operators cannot authorize an
 upgrade. Storage and the schema marker are preserved. After deploying compatible
 code, use the existing admin-authenticated `migrate(admin)` flow if that version
 requires migration; an upgrade does not run it automatically.
+
+## Operator pagination
+
+`get_operators_page(start: u32, limit: u32) -> Vec<Address>` is a public read.
+It returns a window in insertion order, which removals preserve; re-adding a
+removed operator appends it. The set is capped at `MAX_OPERATORS` (10), so no
+response can exceed that cap. Zero limit and past-end starts return an empty
+vector; overflowing `start + limit` saturates. Changes to the set between calls
+can shift offsets, so enumerate against a consistent state when needed.

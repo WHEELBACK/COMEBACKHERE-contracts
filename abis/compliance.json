@@ -26,6 +26,7 @@
     "get_jurisdiction",
     "get_operator",
     "get_operators",
+    "get_operators_page",
     "get_pause_reason",
     "get_pending_admin",
     "get_schema_version",

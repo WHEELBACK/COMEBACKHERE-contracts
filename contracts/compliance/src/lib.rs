@@ -1413,6 +1413,18 @@ impl ComplianceContract {
             .unwrap_or(Vec::new(&env))
     }
 
+    /// Public read in operator insertion order, retaining order after removals.
+    /// Returns at most MAX_OPERATORS entries; zero limit or a past-end start is empty.
+    pub fn get_operators_page(env: Env, start: u32, limit: u32) -> Vec<Address> {
+        let operators = Self::get_operators(env.clone());
+        let mut page = Vec::new(&env);
+        let end = start.saturating_add(limit).min(operators.len());
+        for index in start..end {
+            page.push_back(operators.get_unchecked(index));
+        }
+        page
+    }
+
     /// Returns the raw expiry timestamp (seconds since epoch) for `address`, or
     /// `None` if the address has no time-limited allow entry (permanent allow or no allow).
     pub fn get_allow_expiry(env: Env, address: Address) -> Option<u64> {
