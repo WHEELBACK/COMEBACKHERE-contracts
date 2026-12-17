@@ -1595,6 +1595,21 @@ impl ComplianceContract {
         result
     }
 
+    /// Admin-authenticated, insertion-ordered read of tracked addresses only.
+    /// Reuses snapshot pagination, including zero-limit and saturating-end behavior.
+    pub fn get_tracked_addresses_page(
+        env: Env,
+        admin: Address,
+        start: u64,
+        limit: u64,
+    ) -> Vec<Address> {
+        let mut addresses = Vec::new(&env);
+        for (address, _) in Self::export_snapshot_page(env.clone(), admin, start, limit, None) {
+            addresses.push_back(address);
+        }
+        addresses
+    }
+
     /// Returns the compliance state for `address` (Allowed, Blocked, or Expired).
     /// Requires admin or operator authentication.
     pub fn address_status(

@@ -404,3 +404,14 @@ removed operator appends it. The set is capped at `MAX_OPERATORS` (10), so no
 response can exceed that cap. Zero limit and past-end starts return an empty
 vector; overflowing `start + limit` saturates. Changes to the set between calls
 can shift offsets, so enumerate against a consistent state when needed.
+
+## Tracked-address pagination
+
+`get_tracked_addresses_page(admin: Address, start: u64, limit: u64)` returns
+`Vec<Address>` using the same paged index and cursor rules as
+`export_snapshot_page`, without returning `AddressState`. It deliberately retains
+the existing admin-authenticated visibility rather than introducing public
+enumeration. Addresses follow first-tracked insertion order, including historical
+entries whose status has changed. Zero limit or a start at/past the tracked count
+returns an empty vector; addition saturates at the count. The index is bounded by
+`MAX_TRACKED_ADDRESSES` (2,000); reads do not add entries or bypass this cap.
