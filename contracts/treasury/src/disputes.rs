@@ -88,6 +88,13 @@ fn read_settlement_disputes(env: &Env, settlement_id: u64) -> Vec<u64> {
 /// `resolve_dispute` and `resolve_dispute_split` (#744).
 pub const MAX_RESOLUTION_MEMO_LEN: u32 = 256;
 
+/// Persistent TTL threshold (in ledgers) below which a dispute entry is
+/// considered close to archiving and gets extended by `bump_dispute_ttl` (#1174).
+pub const DISPUTE_TTL_THRESHOLD: u32 = 100_000;
+
+/// Persistent TTL (in ledgers) that `bump_dispute_ttl` extends a dispute entry to (#1174).
+pub const DISPUTE_TTL_EXTEND_TO: u32 = 500_000;
+
 /// Validates an optional resolution memo against [`MAX_RESOLUTION_MEMO_LEN`].
 fn validate_resolution_memo(memo: &Option<soroban_sdk::String>) -> Result<(), TreasuryError> {
     if let Some(m) = memo {
@@ -207,6 +214,36 @@ impl TreasuryContract {
         // Use the shared helper so the hold is only released once all open
         // disputes referencing this settlement have been resolved or expired.
         release_settlement_hold_if_no_open_disputes(&env, settlement_id);
+        Ok(())
+    }
+
+    /// Refreshes the persistent storage TTL of an idle dispute so that a `Raised`
+    /// dispute receiving no votes or status changes over long periods does not
+    /// archive (#1174). Admin-only.
+    /// Errors: `DisputeNotFound`.
+    /// Panics: `Unauthorized`.
+    /// Emits: `dispute_ttl_bumped`.
+    pub fn bump_dispute_ttl(
+        env: Env,
+        admin: Address,
+        dispute_id: u64,
+    ) -> Result<(), TreasuryError> {
+        require_admin(&env, &admin);
+        let dispute: Dispute = env
+            .storage()
+            .persistent()
+            .get(&DataKey::Dispute(dispute_id))
+            .ok_or(TreasuryError::DisputeNotFound)?;
+        // Re-write the entry and extend its persistent TTL so the dispute cannot
+        // archive while it is still idle.
+        env.storage()
+            .persistent()
+            .set(&DataKey::Dispute(dispute_id), &dispute);
+        env.storage()
+            .persistent()
+            .extend_ttl(&DataKey::Dispute(dispute_id), DISPUTE_TTL_THRESHOLD, DISPUTE_TTL_EXTEND_TO);
+        env.events()
+            .publish((Symbol::new(&env, "dispute_ttl_bumped"), dispute_id), dispute);
         Ok(())
     }
 

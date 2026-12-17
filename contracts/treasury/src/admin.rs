@@ -127,21 +127,75 @@ impl TreasuryContract {
     }
 
     /// Pauses the contract, blocking all state-mutating operations except admin functions (admin-only).
+    /// Records the ledger timestamp of the pause (preserving the original timestamp on a
+    /// double pause) and clears any previously stored pause reason.
     /// Emits: `treasury_paused`.
     pub fn pause(env: Env, admin: Address) {
         require_admin(&env, &admin);
+        let already_paused: bool = env
+            .storage()
+            .instance()
+            .get(&DataKey::Paused)
+            .unwrap_or(false);
         env.storage().instance().set(&DataKey::Paused, &true);
+        if !already_paused {
+            env.storage()
+                .instance()
+                .set(&DataKey::PausedAt, &env.ledger().timestamp());
+        }
+        env.storage().instance().remove(&DataKey::PauseReason);
         env.events()
             .publish((Symbol::new(&env, "treasury_paused"),), admin);
     }
 
+    /// Pauses the contract and records a short reason (admin-only, #1175).
+    /// Records the ledger timestamp of the pause (preserving the original timestamp on a
+    /// double pause).
+    /// Emits: `treasury_paused` (with the reason) and `treasury_pause_reason`.
+    pub fn pause_with_reason(env: Env, admin: Address, reason: Symbol) {
+        require_admin(&env, &admin);
+        let already_paused: bool = env
+            .storage()
+            .instance()
+            .get(&DataKey::Paused)
+            .unwrap_or(false);
+        env.storage().instance().set(&DataKey::Paused, &true);
+        if !already_paused {
+            env.storage()
+                .instance()
+                .set(&DataKey::PausedAt, &env.ledger().timestamp());
+        }
+        env.storage()
+            .instance()
+            .set(&DataKey::PauseReason, &reason.clone());
+        env.events()
+            .publish((Symbol::new(&env, "treasury_paused"),), admin.clone());
+        env.events().publish(
+            (Symbol::new(&env, "treasury_pause_reason"),),
+            (admin, reason),
+        );
+    }
+
     /// Resumes normal operations after a pause (admin-only).
+    /// Clears the stored pause reason and paused-at timestamp.
     /// Emits: `treasury_unpaused`.
     pub fn unpause(env: Env, admin: Address) {
         require_admin(&env, &admin);
         env.storage().instance().set(&DataKey::Paused, &false);
+        env.storage().instance().remove(&DataKey::PauseReason);
+        env.storage().instance().remove(&DataKey::PausedAt);
         env.events()
             .publish((Symbol::new(&env, "treasury_unpaused"),), admin);
+    }
+
+    /// Returns the reason recorded when the treasury was paused, if any (#1175).
+    pub fn get_pause_reason(env: Env) -> Option<Symbol> {
+        env.storage().instance().get(&DataKey::PauseReason)
+    }
+
+    /// Returns the ledger timestamp at which the treasury was paused, if any (#1176).
+    pub fn get_paused_at(env: Env) -> Option<u64> {
+        env.storage().instance().get(&DataKey::PausedAt)
     }
 
     /// Returns the current multisig approval threshold.

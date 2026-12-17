@@ -281,6 +281,52 @@ impl TreasuryContract {
         Ok(approved)
     }
 
+    /// Revokes `signer`'s approval on multiple settlements in one call, bounded by
+    /// `MAX_BATCH_SIZE`. Mirrors `batch_approve_settlements`'s skip semantics: IDs that
+    /// don't exist, aren't `Pending`, or that `signer` has not approved are silently
+    /// skipped rather than aborting the whole batch, so a single bad ID never rolls back
+    /// the others' revocations. Duplicate IDs are handled idempotently — the second
+    /// occurrence finds no remaining approval and is skipped.
+    /// Panics: `ContractPaused`, `UnauthorizedSigner`.
+    /// Errors: `BatchTooLarge`, `WeightOverflow`.
+    /// Emits: `settlement_approval_revoked` for each settlement actually revoked.
+    pub fn batch_revoke_approvals(
+        env: Env,
+        signer: Address,
+        ids: Vec<u64>,
+    ) -> Result<Vec<Settlement>, TreasuryError> {
+        require_not_paused(&env);
+        require_authorized_signer(&env, &signer);
+        if ids.len() > MAX_BATCH_SIZE {
+            return Err(TreasuryError::BatchTooLarge);
+        }
+        let mut revoked = Vec::new(&env);
+        for id in ids.iter() {
+            let settlement_opt: Option<Settlement> =
+                env.storage().persistent().get(&DataKey::Settlement(id));
+            if let Some(mut settlement) = settlement_opt {
+                if settlement.status == SettlementStatus::Pending
+                    && revoke_signer_approval(
+                        &env,
+                        &mut settlement.approvals,
+                        &mut settlement.approval_weight,
+                        &signer,
+                    )
+                {
+                    write_settlement(&env, id, &settlement);
+                    env.events().publish(
+                        (Symbol::new(&env, "settlement_approval_revoked"), id),
+                        (signer.clone(), settlement.clone()),
+                    );
+                    revoked.push_back(settlement);
+                }
+                // non-pending settlements and settlements without an approval are skipped
+            }
+            // missing settlement IDs are silently skipped
+        }
+        Ok(revoked)
+    }
+
     /// Approves a pending settlement with a `partial_amount` cap; accumulates `signer`'s weight.
     /// Panics: `ContractPaused`, `UnauthorizedSigner`.
     /// Errors: `SettlementNotFound`, `AlreadyExecuted`, `InvalidAmount`.

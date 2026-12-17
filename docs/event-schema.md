@@ -263,7 +263,8 @@ Source: `contracts/treasury/src/{lib,settlements,disputes,deposits,holds,signers
 | `treasury_initialized` | `(Symbol,)` | `Address` (admin) | `initialize` |
 | `threshold_updated` | `(Symbol,)` | `u32` (new_threshold) | `update_threshold` |
 | `update_threshold_deprecated` | `(Symbol,)` | `Address` (admin) | `update_threshold` (#570; deprecation-signal event emitted on every call so off-chain indexers can detect remaining callers of the deprecated direct path — see CONTRIBUTING.md "Deprecating an entrypoint") |
-| `treasury_paused` | `(Symbol,)` | `Address` (admin) | `pause` |
+| `treasury_paused` | `(Symbol,)` | `Address` (admin) | `pause`, `pause_with_reason` |
+| `treasury_pause_reason_set` | `(Symbol,)` | `(Address, Symbol)` — `(admin, reason)` | `pause_with_reason` (#1175; companion event carrying the short pause reason; `treasury_paused` keeps its `Address` payload unchanged for backward compatibility) |
 | `treasury_unpaused` | `(Symbol,)` | `Address` (admin) | `unpause` |
 | `withdrawal_limit_set` | `(Symbol,)` | `(i128, u64)` — `(limit, window_secs)` | `set_withdrawal_limit` |
 | `settlement_proposed` | `(Symbol, id: u64)` | `Settlement` | `propose_settlement`, `propose_partial_settlement` |
@@ -273,7 +274,7 @@ Source: `contracts/treasury/src/{lib,settlements,disputes,deposits,holds,signers
 | `settlement_partial_executed` | `(Symbol, settlement_id: u64)` | `Settlement` | `partially_execute_settlement` |
 | `settlement_cancelled` | `(Symbol, settlement_id: u64)` | `Settlement` | `cancel_settlement`, `batch_cancel_settlements` (per settlement) |
 | `settlement_force_cancelled` | `(Symbol, settlement_id: u64)` | `(Address, Settlement)` — `(admin, settlement)` | `force_cancel_settlement` (#457; admin-only emergency override, distinct from `settlement_cancelled`) |
-| `settlement_approval_revoked` | `(Symbol, settlement_id: u64)` | `(Address, Settlement)` — `(signer, settlement)`; `settlement` reflects the approvals and `approval_weight` after the revocation (#577) | `revoke_approval` |
+| `settlement_approval_revoked` | `(Symbol, settlement_id: u64)` | `(Address, Settlement)` — `(signer, settlement)`; `settlement` reflects the approvals and `approval_weight` after the revocation (#577) | `revoke_approval`, `batch_revoke_approvals` (per settlement actually revoked; #1173) |
 | `settlement_expired` | `(Symbol, settlement_id: u64)` | `Settlement` — the settlement in its final state, with `status == Expired` (#576) | `expire_settlement` |
 | `settlement_held` | `(Symbol, settlement_id: u64)` | `SettlementHoldReason` | `hold_settlement` |
 | `settlement_released` | `(Symbol, settlement_id: u64)` | `Settlement` | `release_hold` |
@@ -282,6 +283,7 @@ Source: `contracts/treasury/src/{lib,settlements,disputes,deposits,holds,signers
 | `token_removed` | `(Symbol,)` | `Address` (token) | `remove_allowed_token` |
 | `dispute_raised` | `(Symbol, id: u64)` | `Dispute` | `raise_dispute` |
 | `dispute_expired` | `(Symbol, dispute_id: u64)` | `Dispute` | `expire_dispute` |
+| `dispute_ttl_bumped` | `(Symbol, dispute_id: u64)` | `(Address, u64)` — `(admin, new_expires_at)` | `bump_dispute_ttl` (#1174; admin-only TTL refresh for an idle dispute, emitted on every successful call) |
 | `dispute_resolved` | `(Symbol, dispute_id: u64)` | `Dispute` | `resolve_dispute` |
 | `dispute_resolved_split` | `(Symbol, dispute_id: u64)` | `Dispute` | `resolve_dispute_split` |
 | `dispute_resolution_voted` | `(Symbol, dispute_id: u64)` | `Dispute` | `vote_dispute_resolution` |
@@ -322,9 +324,15 @@ Source: `contracts/treasury/src/{lib,settlements,disputes,deposits,holds,signers
 
 ### Notes for indexers
 
-- `settlement_approved`/`settlement_cancelled` are each published from two different
-  entrypoints (a single-ID path and a batch path) with an identical topic/data shape —
-  there is nothing in the event itself that distinguishes which path triggered it.
+- `settlement_approved`/`settlement_cancelled`/`settlement_approval_revoked` are each
+  published from two different entrypoints (a single-ID path and a batch path) with an
+  identical topic/data shape — there is nothing in the event itself that distinguishes
+  which path triggered it. `batch_revoke_approvals` skips IDs that are unknown, not
+  approved by the signer, or already revoked (consistent with the other batch
+  entrypoints), so a skipped ID simply produces no `settlement_approval_revoked`.
+- `pause_with_reason` publishes `treasury_paused` (unchanged `Address` payload) followed
+  by `treasury_pause_reason_set` carrying the reason; `unpause` clears the stored reason
+  and emits only `treasury_unpaused`.
 - `rotation_executed` and `rotation_approved` can both be published for the same
   `approve_signer_rotation` call, in that order, when the approval happens to meet
   threshold on this call.
