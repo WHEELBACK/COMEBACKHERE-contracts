@@ -85,7 +85,8 @@
     "upgrade",
     "vote_dispute_resolution",
     "withdraw",
-    "withdraw_all"
+    "withdraw_all",
+    "get_disputes_by_settlement_page"
   ],
   "events": [
     "admin",
