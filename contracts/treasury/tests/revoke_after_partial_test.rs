@@ -1,4 +1,4 @@
-use soroban_sdk::{testutils::{Address as _, Events as _}, Address, Env, Vec, Symbol, IntoVal};
+use soroban_sdk::{testutils::{Address as _, Events as _}, Address, Env, Vec, Symbol, IntoVal, TryFromVal, Val};
 use treasury::{TreasuryContract, TreasuryContractClient, TreasuryError};
 fn setup(env: &Env) -> (TreasuryContractClient<'_>, Address) {
     env.mock_all_auths(); env.budget().reset_unlimited();
@@ -16,12 +16,15 @@ fn revoking_full_approval_after_partial_preserves_totals_and_blocks_execution() 
     client.approve_partial_settlement(&admin, &id, &40);
     client.approve_settlement(&admin, &id);
     let revoked = client.revoke_approval(&admin, &id);
+    let snapshot = env.events().all();
     assert_eq!(revoked.approval_weight, 0);
     assert!(revoked.approvals.is_empty());
     assert_eq!(client.get_partial_progress(&id), (40, 0, 40));
-    let event = env.events().all().last().unwrap();
-    assert_eq!(event.1, (Symbol::new(&env, "settlement_approval_revoked"), id).into_val(&env));
-    assert_eq!(event.2, (admin.clone(), revoked).into_val(&env));
+    let event = snapshot.events().last().unwrap();
+    let soroban_sdk::xdr::ContractEventBody::V0(v0) = &event.body;
+    assert_eq!(Symbol::try_from_val(&env, &v0.topics[0]).unwrap(), Symbol::new(&env, "settlement_approval_revoked"));
+    assert_eq!(u64::try_from_val(&env, &Val::try_from_val(&env, &v0.topics[1]).unwrap()).unwrap(), id);
+    assert_eq!(Val::try_from_val(&env, &v0.data).unwrap(), (admin.clone(), revoked).into_val(&env));
     assert_eq!(client.try_revoke_approval(&admin, &id), Err(Ok(TreasuryError::ApprovalNotFound)));
     let token = Address::generate(&env);
     assert_eq!(client.try_execute_settlement(&admin, &id, &token), Err(Ok(TreasuryError::ThresholdNotMet)));
