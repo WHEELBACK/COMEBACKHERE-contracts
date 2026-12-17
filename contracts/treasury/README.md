@@ -430,3 +430,10 @@ locked out by a mistyped or compromised successor address.
 ## Emergency force-cancel
 
 `force_cancel_settlement` (see #457) is an emergency-only admin override for a settlement that is permanently stuck in `Pending` or `OnHold` and unreachable through the normal `cancel_settlement`/dispute-resolution paths — for example when the signer weight required to reach quorum has become unavailable. Unlike `cancel_settlement`, it requires only `admin` auth rather than signer quorum, which is exactly why it must be used sparingly and only as a last resort: confirm normal recovery paths are genuinely unavailable before calling it. It force-cancels one specifically identified settlement by ID only — it never touches signer weights, thresholds, or other settlements. Every call emits a distinct `settlement_force_cancelled` event (separate from `settlement_cancelled`) carrying the invoking admin's address for audit purposes. If an admin-action timelock lands in this repo, this entrypoint should be gated behind it.
+
+### Timelock delay setter
+
+`set_timelock_delay(admin, seconds)` requires the stored administrator's
+signature. The inclusive range is 3,600–2,592,000 seconds (one hour–30 days).
+It affects future proposals; already stored `executable_at` timestamps remain
+unchanged. Emits `timelock_delay_updated` with `(old_seconds, new_seconds)`.

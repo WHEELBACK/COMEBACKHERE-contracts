@@ -337,3 +337,9 @@ Source: `contracts/treasury/src/{lib,settlements,disputes,deposits,holds,signers
 - `rotation_executed` and `rotation_approved` can both be published for the same
   `approve_signer_rotation` call, in that order, when the approval happens to meet
   threshold on this call.
+
+### Treasury: timelock_delay_updated
+
+Topics: `(Symbol("timelock_delay_updated"),)`; data:
+`(old_seconds: u64, new_seconds: u64)`. Emitted by the stored-admin authenticated
+delay setter after bounds validation. Existing proposals keep their timestamps.
