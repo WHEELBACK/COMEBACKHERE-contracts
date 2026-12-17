@@ -337,3 +337,11 @@ Source: `contracts/treasury/src/{lib,settlements,disputes,deposits,holds,signers
 - `rotation_executed` and `rotation_approved` can both be published for the same
   `approve_signer_rotation` call, in that order, when the approval happens to meet
   threshold on this call.
+
+### Treasury: batch_settlements_executed
+
+Topics: `(Symbol("batch_settlements_executed"),)`; data:
+`(requested: u32, executed: u32)`. One summary after each successful
+`batch_execute_settlements`, including zero executed. Requested counts input IDs,
+including duplicates and IDs skipped because missing, non-pending or below
+threshold. A reverted call emits no durable summary.

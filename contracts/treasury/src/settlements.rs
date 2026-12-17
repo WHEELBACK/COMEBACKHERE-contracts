@@ -656,6 +656,10 @@ impl TreasuryContract {
             }
             // missing settlement IDs are silently skipped
         }
+        env.events().publish(
+            (Symbol::new(&env, "batch_settlements_executed"),),
+            (ids.len(), executed.len()),
+        );
         executed
     }
 
