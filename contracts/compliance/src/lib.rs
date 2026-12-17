@@ -279,6 +279,18 @@ impl ComplianceContract {
     ///
     /// # Events
     /// None emitted on initialization.
+    /// Refresh existing address records without changing status or expiry timestamps.
+    /// Uses PERSISTENT_TTL_THRESHOLD (1,000) / PERSISTENT_TTL_EXTEND_TO (10,000).
+    pub fn refresh_ttl(env: Env, admin: Address, address: Address) -> Result<(), ComplianceError> {
+        Self::require_admin(&env, &admin)?;
+        for key in [DataKey::Allowed(address.clone()), DataKey::Blocked(address.clone()),
+            DataKey::AllowedUntil(address.clone()), DataKey::BlockedUntil(address.clone()),
+            DataKey::BlockReason(address)] {
+            if env.storage().persistent().has(&key) { Self::bump_persistent_ttl(&env, &key); }
+        }
+        Ok(())
+    }
+
     pub fn initialize(env: Env, admin: Address) -> Result<(), ComplianceError> {
         if env.storage().instance().has(&DataKey::Admin) {
             return Err(ComplianceError::AlreadyInitialized);
@@ -854,6 +866,17 @@ impl ComplianceContract {
             .unwrap_or(1)
     }
 
+    /// Replace this contract's WASM after authenticating the stored administrator.
+    /// Storage is preserved; schema migration remains an explicit `migrate` call.
+    pub fn upgrade(env: Env, new_wasm_hash: BytesN<32>) -> Result<(), ComplianceError> {
+        let admin = Self::get_admin(env.clone()).ok_or(ComplianceError::Unauthorized)?;
+        Self::require_admin(&env, &admin)?;
+        env.deployer().update_current_contract_wasm(new_wasm_hash);
+        env.events()
+            .publish((Symbol::new(&env, "compliance_upgraded"),), admin);
+        Ok(())
+    }
+
     /// Admin-only storage migration to [`CURRENT_SCHEMA_VERSION`] (#610).
     ///
     /// Idempotent: calling it when storage is already at the current version is a
@@ -1402,6 +1425,18 @@ impl ComplianceContract {
             .unwrap_or(Vec::new(&env))
     }
 
+    /// Public read in operator insertion order, retaining order after removals.
+    /// Returns at most MAX_OPERATORS entries; zero limit or a past-end start is empty.
+    pub fn get_operators_page(env: Env, start: u32, limit: u32) -> Vec<Address> {
+        let operators = Self::get_operators(env.clone());
+        let mut page = Vec::new(&env);
+        let end = start.saturating_add(limit).min(operators.len());
+        for index in start..end {
+            page.push_back(operators.get_unchecked(index));
+        }
+        page
+    }
+
     /// Returns the raw expiry timestamp (seconds since epoch) for `address`, or
     /// `None` if the address has no time-limited allow entry (permanent allow or no allow).
     pub fn get_allow_expiry(env: Env, address: Address) -> Option<u64> {
@@ -1570,6 +1605,21 @@ impl ComplianceContract {
             }
         }
         result
+    }
+
+    /// Admin-authenticated, insertion-ordered read of tracked addresses only.
+    /// Reuses snapshot pagination, including zero-limit and saturating-end behavior.
+    pub fn get_tracked_addresses_page(
+        env: Env,
+        admin: Address,
+        start: u64,
+        limit: u64,
+    ) -> Vec<Address> {
+        let mut addresses = Vec::new(&env);
+        for (address, _) in Self::export_snapshot_page(env.clone(), admin, start, limit, None) {
+            addresses.push_back(address);
+        }
+        addresses
     }
 
     /// Returns the compliance state for `address` (Allowed, Blocked, or Expired).

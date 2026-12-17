@@ -259,6 +259,22 @@ impl TreasuryContract {
     /// Returns every dispute raised against `settlement_id`, in the order they were
     /// raised. Bounded by the (small) number of disputes a single settlement can
     /// accumulate; returns an empty `Vec` when none have been raised.
+    /// Bounded insertion-order page. `start` is an offset; `limit` is capped at 50.
+    pub fn get_disputes_by_settlement_page(env: Env, settlement_id: u64, start: u32, limit: u32) -> Vec<Dispute> {
+        let ids = read_settlement_disputes(&env, settlement_id);
+        let mut page = Vec::new(&env);
+        let end = start.saturating_add(limit.min(50)).min(ids.len());
+        for index in start..end {
+            if let Some(id) = ids.get(index) {
+                if let Some(dispute) = env.storage().persistent().get::<DataKey, Dispute>(&DataKey::Dispute(id)) {
+                    page.push_back(dispute);
+                }
+            }
+        }
+        page
+    }
+
+    /// Legacy full-vector reader; prefer get_disputes_by_settlement_page.
     pub fn get_disputes_by_settlement(env: Env, settlement_id: u64) -> Vec<Dispute> {
         let ids = read_settlement_disputes(&env, settlement_id);
         let mut disputes = Vec::new(&env);

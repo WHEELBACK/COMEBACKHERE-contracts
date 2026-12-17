@@ -186,6 +186,75 @@ impl InvoiceContract {
         Ok(())
     }
 
+    /// Update a template's amount, interval and metadata hash (merchant or admin).
+    /// `id`, `active` and the current schedule (`next_run_at`) are preserved.
+    /// Errors: `ContractPaused`, `NotFound`, `Unauthorized`, `InvalidAmount`, `AmountPrecision`.
+    /// Emits: `template_updated`.
+    pub fn update_template(
+        env: Env,
+        caller: Address,
+        id: u64,
+        amount_usdc: i128,
+        gross_usdc: i128,
+        interval: RecurrenceInterval,
+        metadata_hash: MaybeBytes,
+    ) -> Result<(), InvoiceError> {
+        caller.require_auth();
+        require_not_paused(&env)?;
+        let mut template: InvoiceTemplate = env
+            .storage()
+            .persistent()
+            .get(&DataKey::Template(id))
+            .ok_or(InvoiceError::NotFound)?;
+        let admin: Option<Address> = env.storage().instance().get(&DataKey::Admin);
+        if caller != template.merchant && admin.as_ref() != Some(&caller) {
+            return Err(InvoiceError::Unauthorized);
+        }
+        require_positive_amount(amount_usdc, gross_usdc)?;
+        require_usdc_precision(amount_usdc, gross_usdc)?;
+        require_hash_not_too_long(&metadata_hash)?;
+        template.amount_usdc = amount_usdc;
+        template.gross_usdc = gross_usdc;
+        template.interval = interval;
+        template.metadata_hash = metadata_hash;
+        env.storage()
+            .persistent()
+            .set(&DataKey::Template(id), &template);
+        crate::bump_persistent(&env, &DataKey::Template(id));
+        events::template_updated(&env, id, &template);
+        Ok(())
+    }
+
+    /// Read-only preview of template ids due at the current ledger timestamp,
+    /// scanning ids from `start_id` for at most `limit` (capped at
+    /// [`TEMPLATE_PAGE_LIMIT`]) templates. Uses the same predicate as
+    /// `generate_due_invoices`, so preview and execution cannot drift.
+    pub fn get_due_invoice_preview(env: Env, start_id: u64, limit: u32) -> Vec<u64> {
+        let now = env.ledger().timestamp();
+        let count: u64 = env
+            .storage()
+            .instance()
+            .get(&DataKey::TemplateCount)
+            .unwrap_or(0);
+        let mut due = Vec::new(&env);
+        let start = start_id.max(1);
+        let end = start.saturating_add(limit.min(TEMPLATE_PAGE_LIMIT) as u64);
+        let mut id = start;
+        while id < end && id <= count {
+            if let Some(t) = env
+                .storage()
+                .persistent()
+                .get::<DataKey, InvoiceTemplate>(&DataKey::Template(id))
+            {
+                if is_due(&t, now) {
+                    due.push_back(id);
+                }
+            }
+            id += 1;
+        }
+        due
+    }
+
     /// Generate an invoice from an active template on demand, outside its
     /// recurrence schedule (#694). The owning merchant must authorise the call.
     /// Does not advance `next_run_at`: the keeper's schedule is unaffected.
@@ -255,7 +324,7 @@ impl InvoiceContract {
             else {
                 continue;
             };
-            if !template.active || now < template.next_run_at {
+            if !is_due(&template, now) {
                 continue;
             }
 
@@ -294,6 +363,11 @@ impl InvoiceContract {
         }
         Ok(generated)
     }
+}
+
+/// Shared due predicate for the keeper and the preview read.
+fn is_due(template: &InvoiceTemplate, now: u64) -> bool {
+    template.active && now >= template.next_run_at
 }
 
 /// Appends `id` to the merchant's template index, preserving creation order.

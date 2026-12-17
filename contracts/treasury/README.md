@@ -431,7 +431,18 @@ locked out by a mistyped or compromised successor address.
 
 `force_cancel_settlement` (see #457) is an emergency-only admin override for a settlement that is permanently stuck in `Pending` or `OnHold` and unreachable through the normal `cancel_settlement`/dispute-resolution paths — for example when the signer weight required to reach quorum has become unavailable. Unlike `cancel_settlement`, it requires only `admin` auth rather than signer quorum, which is exactly why it must be used sparingly and only as a last resort: confirm normal recovery paths are genuinely unavailable before calling it. It force-cancels one specifically identified settlement by ID only — it never touches signer weights, thresholds, or other settlements. Every call emits a distinct `settlement_force_cancelled` event (separate from `settlement_cancelled`) carrying the invoking admin's address for audit purposes. If an admin-action timelock lands in this repo, this entrypoint should be gated behind it.
 
+| Legacy entrypoint | Status | Replacement |
+| --- | --- | --- |
+| `update_threshold` | Deprecated; still emits `threshold_updated` and `update_threshold_deprecated` | `propose_signer_change(UpdateThreshold(..))`, then `execute_signer_change` after the delay |
+
 `get_allowed_tokens_page(start, limit)` returns the insertion-ordered allowlist,
 capped at 20 items. Zero limit, empty lists and past-end offsets return an empty
 vector. Saturating addition handles large offsets safely. Removal preserves the
 relative ordering of remaining tokens.
+
+### Timelock delay setter
+
+`set_timelock_delay(admin, seconds)` requires the stored administrator's
+signature. The inclusive range is 3,600–2,592,000 seconds (one hour–30 days).
+It affects future proposals; already stored `executable_at` timestamps remain
+unchanged. Emits `timelock_delay_updated` with `(old_seconds, new_seconds)`.

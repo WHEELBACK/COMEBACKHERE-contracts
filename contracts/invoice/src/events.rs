@@ -279,6 +279,12 @@ pub fn template_created(env: &Env, id: u64, template: &InvoiceTemplate) {
         .publish((Symbol::new(env, "template_created"), id), template.clone());
 }
 
+/// A template's mutable fields were updated: data is the updated template.
+pub fn template_updated(env: &Env, id: u64, template: &InvoiceTemplate) {
+    env.events()
+        .publish((Symbol::new(env, "template_updated"), id), template.clone());
+}
+
 /// A template was activated or deactivated: data is the new `active` flag.
 pub fn template_activated(env: &Env, id: u64, active: bool) {
     env.events()
