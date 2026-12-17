@@ -53,26 +53,36 @@ treasury contract. Persistent keys used by treasury:
 
 | Key | File / line | Written | Read | TTL bump anywhere? |
 |---|---|---|---|---|
-| `DataKey::Settlement(u64)` | `settlements.rs:119,179,361`; `disputes.rs:32,38,94,101,146,174` | `propose_settlement`, `hold_settlement`, dispute lifecycle | `execute_settlement`, `get_settlement`, dispute lifecycle | **No** |
-| `DataKey::Dispute(u64)` | `disputes.rs:63,90,140,160,227` | `raise_dispute`, `resolve_dispute`, `vote_dispute_resolution` | `resolve_dispute`'s open-dispute scan, `get_dispute` | **No** |
+| `DataKey::Settlement(u64)` | `settlements.rs:119,179,361`; `disputes.rs:32,38,94,101,146,174` | `propose_settlement`, `hold_settlement`, dispute lifecycle | `execute_settlement`, `get_settlement`, dispute lifecycle | **Yes** (#1166) |
+| `DataKey::HoldExpiry(u64)` | `settlements.rs` (`hold_settlement`, `release_hold`) | `hold_settlement`, `release_hold` | `release_hold`, `execute_settlement` | **Yes** (#1166) |
+| `DataKey::Dispute(u64)` | `disputes.rs:63,90,140,160,227` | `raise_dispute`, `resolve_dispute`, `vote_dispute_resolution` | `resolve_dispute`'s open-dispute scan, `get_dispute` | **Yes** (#920) |
 
-**Finding — genuine gap:** a `Settlement` entry that enters `Pending` and then
-sits waiting on quorum (nothing re-approves it, nothing disputes it, nothing calls
-`execute_settlement`) receives **no write and no TTL bump** for as long as it
-stays untouched. If enough real ledger time passes — which, per Soroban's default
-minimum persistent TTL, is on the order of weeks-to-months depending on network
-configuration, not years — the entry archives. The next `approve_settlement` or
-`execute_settlement` call against that specific `settlement_id` would then fail
-until someone restores the footprint, even though the settlement is still
-logically "pending" from the business logic's point of view. This is exactly the
-scenario the parent issue names. **Filed as a follow-up:** see
-"Follow-up issues" below (Treasury Settlement TTL gap).
+**Resolved (#1166):** settlement paths now carry a TTL-extension policy mirroring
+the dispute policy from #920. Two constants defined in
+`contracts/treasury/src/settlements.rs` set the window:
 
-`Dispute` entries have the same property: a `Raised` dispute with a far-future
-`dispute_expires_at` and no votes cast receives no bump either. In practice
-disputes are expected to resolve or expire on a much shorter human timescale than
-settlements can remain genuinely pending, so this is a smaller window of exposure,
-but the mechanism is identical and worth carrying in the same follow-up.
+| Constant | Ledgers | Approx. wall clock |
+|---|---|---|
+| `SETTLEMENT_TTL_THRESHOLD` | `518_400` | ~30 days |
+| `SETTLEMENT_TTL_EXTEND_TO` | `1_036_800` | ~60 days |
+
+`extend_ttl` is called on `DataKey::Settlement(id)` (and on `DataKey::HoldExpiry(id)`
+where relevant) inside every write-adjacent settlement path:
+`propose_settlement`, `approve_settlement`, `revoke_approval`,
+`hold_settlement`, `release_hold`, and `cancel_settlement`. A settlement that
+enters `Pending` and then sits waiting on quorum therefore has its live-until
+ledger pushed forward on each of those transitions rather than drifting toward
+archival.
+
+For records that see no activity at all, an admin-callable
+`bump_settlement_ttl(admin, settlement_id)` entrypoint extends the TTL of the
+named settlement (and its hold-expiry entry, if present) using the same
+threshold/extend-to pair. This closes the "set once, never revisited" window for
+long-pending settlements without requiring a state-changing business call.
+
+`Dispute` entries are covered by the dispute-lifecycle policy described in
+"Dispute-resolver (`contracts/dispute-resolver/src`)" below (#920).
+=======
 
 ## Access-control (`contracts/access-control/src`)
 
@@ -248,7 +258,7 @@ settlement held by one) can no longer archive purely from elapsed time.
 | Contract | Persistent keys audited | TTL bump exists? | Verdict |
 |---|---|---|---|
 | Access-control | `Admin`, `Role`, `RoleMembers`, `RoleCount`, `PendingAdmin` | **Yes** | Remediated — writes and critical reads bump TTL |
-| Treasury | `Settlement`, `Dispute` | No | **Genuine gap** — long-pending settlement/dispute can archive |
+| Treasury | `Settlement`, `HoldExpiry`, `Dispute` | **Yes** (#1166, #920) | Resolved — settlement and dispute paths bump TTL on every touched key, plus admin `bump_settlement_ttl` |
 | Dispute-resolver (treasury `disputes.rs`) | `Dispute`, `SettlementDisputes`, `Settlement` | **Yes** (#920) | Resolved — dispute lifecycle bumps TTL on every touched key |
 | Compliance | `Allowed`, `Blocked`, `AllowedUntil`, `BlockedUntil`, `BlockReason` | No | **Genuine gap** — stale `Blocked`/`Allowed` entries can archive |
 | Invoice | `Invoice` and secondary indices | No | Acceptable — bounded lifecycle, archival is the intended terminal state |
@@ -262,13 +272,13 @@ issues rather than fixing them all silently in one PR, the following two
 follow-ups should be filed and linked from the parent audit issue:
 
 1. **Treasury: `Settlement`/`Dispute` entries have no TTL-extension policy** —
-   a settlement stuck `Pending` waiting on quorum, or an open dispute nobody
-   votes on, can archive purely from elapsed time. Proposed fix direction: call
-   `extend_ttl` on the relevant `Settlement`/`Dispute` key inside
-   `approve_settlement`, `hold_settlement`, and `vote_dispute_resolution` (i.e.
-   any write-adjacent path that touches the record while it's still open), plus
-   consider an explicit admin-callable `bump_settlement_ttl` / `bump_dispute_ttl`
-   entrypoint for records that see no activity at all.
+   **Resolved (#1166, #920).** Settlement paths now call `extend_ttl` on
+   `DataKey::Settlement(id)` (and `DataKey::HoldExpiry(id)` where relevant)
+   inside `propose_settlement`, `approve_settlement`, `revoke_approval`,
+   `hold_settlement`, `release_hold`, and `cancel_settlement`, using
+   `SETTLEMENT_TTL_THRESHOLD` / `SETTLEMENT_TTL_EXTEND_TO`; an admin-callable
+   `bump_settlement_ttl(admin, settlement_id)` covers untouched records. Dispute
+   paths were already covered by #920.
 2. **Compliance: `Blocked`/`Allowed` entries have no TTL-extension policy** — a
    compliance record set once and never revisited archives silently; the next
    `is_allowed` call against it traps instead of returning a normal boolean.

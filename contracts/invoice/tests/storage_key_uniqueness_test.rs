@@ -131,10 +131,7 @@ fn every_variant_serializes_uniquely() {
                 DataKey::RoleMember(InvoiceRole::PauseGuardian, addr_a.clone()),
             ),
         ),
-        (
-            "RefundRequestIndex",
-            xdr(&env, DataKey::RefundRequestIndex),
-        ),
+        ("TotalRefunded", xdr(&env, DataKey::TotalRefunded)),
     ]);
 }
 

@@ -71,7 +71,7 @@ uniqueness tests are per-contract and why no global key registry is needed.
 | Contract | Key enum | Location | Variants |
 |---|---|---|---|
 | Invoice (escrow + refund records) | `invoice::DataKey` | `contracts/invoice/src/invoice.rs` | 14 |
-| Treasury (escrow, settlements, signers, roles) | `multisig::DataKey` (re-exported as `treasury::DataKey`) | `crates/multisig/src/lib.rs` | 26 |
+| Treasury (escrow, settlements, signers, roles) | `multisig::DataKey` (re-exported as `treasury::DataKey`) | `crates/multisig/src/lib.rs` | 27 |
 | Compliance (allowlist/blocklist) | `compliance::DataKey` | `contracts/compliance/src/lib.rs` | 22 |
 | Settlement workflow (orchestrator) | `settlement_workflow::DataKey` | `contracts/settlement-workflow/src/lib.rs` | 3 |
 | Storage layout (slot metadata, layout registry) | `storage_layout::DataKey` | `contracts/storage-layout/src/lib.rs` | 6 |
@@ -157,6 +157,22 @@ deserialization.
 This is a non-breaking, storage-compatible update: the on-chain key
 representation and the stored value shapes are unchanged, only the set of keys
 read per call is narrowed. No migration is required.
+
+### Schema version key (issue #1168)
+
+The treasury contract exposes a schema version so clients can detect the
+storage/ABI generation of a deployed instance, matching the compliance
+contract's `get_schema_version` entrypoint.
+
+- `DataKey::SchemaVersion` — an instance-storage key holding a `u32`, written
+  once in `initialize` and never mutated afterwards. It is read by
+  `get_schema_version`, which returns the stored `u32`.
+- The value is the schema generation of the deployed instance: it identifies
+  the shape of the contract's storage keys and entrypoint ABI, so a client can
+  decide whether it is talking to a compatible deployment. It is not a
+  per-call counter and does not change as state is written.
+- The key is an appended variant, so no existing variant was renumbered,
+  reordered or repurposed and previously stored data keeps its meaning.
 
 ## Change procedure
 

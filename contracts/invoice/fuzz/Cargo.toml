@@ -42,3 +42,10 @@ path = "fuzz_targets/malicious_caller.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "template_generation"
+path = "fuzz_targets/template_generation.rs"
+test = false
+doc = false
+bench = false

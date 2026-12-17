@@ -371,10 +371,10 @@ pub enum DataKey {
     /// Membership of `Address` in an [`InvoiceRole`] (#879). Present means
     /// granted; removed on revoke.
     RoleMember(InvoiceRole, Address),
-    /// Append-only index of invoice IDs currently in `RefundRequested` status,
-    /// mirroring `PendingIndex` so open refund requests can be enumerated
-    /// without scanning all invoices (#1162).
-    RefundRequestIndex,
+    /// Cumulative gross refund amount issued by the contract (#1154).
+    /// Stored as an `i128`; incremented with checked arithmetic inside
+    /// `process_refund` and read via `get_total_refunded`.
+    TotalRefunded,
 }
 
 /// Granular roles that may modify a subset of the contract's parameters

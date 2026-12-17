@@ -283,149 +283,143 @@ fn test_cancel_invoice_when_paused_is_rejected() {
     assert_eq!(err, InvoiceError::ContractPaused);
 }
 
-// ─── refund request index ─────────────────────────────────────────────────────
+// ─── TotalRefunded metric ─────────────────────────────────────────────────────
 
 #[test]
-fn test_refund_request_index_empty_initially() {
+fn test_total_refunded_starts_at_zero() {
     let (_env, _admin, client) = setup();
-    let page = client.get_refund_requested_ids_page(&0, &10);
-    assert_eq!(page.len(), 0);
+    assert_eq!(client.get_total_refunded(), 0);
 }
 
 #[test]
-fn test_refund_request_index_added_on_request_refund() {
-    let (env, admin, client) = setup();
-    let merchant = Address::generate(&env);
-    let payer = Address::generate(&env);
-    let id = create_basic_invoice(&env, &client, &merchant);
-    client.mark_paid(&admin, &id, &payer, &MaybeBytes::None, &MaybeAddress::None);
-    client.request_refund(&payer, &id);
-
-    let page = client.get_refund_requested_ids_page(&0, &10);
-    assert_eq!(page.len(), 1);
-    assert_eq!(page.get(0).unwrap(), id);
-}
-
-#[test]
-fn test_refund_request_index_removed_on_approve_refund() {
-    let (env, admin, client) = setup();
-    let merchant = Address::generate(&env);
-    let payer = Address::generate(&env);
-    let id = create_basic_invoice(&env, &client, &merchant);
-    client.mark_paid(&admin, &id, &payer, &MaybeBytes::None, &MaybeAddress::None);
-    client.request_refund(&payer, &id);
-    assert_eq!(client.get_refund_requested_ids_page(&0, &10).len(), 1);
-
-    client.approve_refund(&admin, &id);
-    assert_eq!(client.get_refund_requested_ids_page(&0, &10).len(), 0);
-}
-
-#[test]
-fn test_refund_request_index_removed_on_reject_refund() {
-    let (env, admin, client) = setup();
-    let merchant = Address::generate(&env);
-    let payer = Address::generate(&env);
-    let id = create_basic_invoice(&env, &client, &merchant);
-    client.mark_paid(&admin, &id, &payer, &MaybeBytes::None, &MaybeAddress::None);
-    client.request_refund(&payer, &id);
-    assert_eq!(client.get_refund_requested_ids_page(&0, &10).len(), 1);
-
-    client.reject_refund(&admin, &id);
-    assert_eq!(client.get_refund_requested_ids_page(&0, &10).len(), 0);
-}
-
-#[test]
-fn test_refund_request_index_removed_on_process_refund() {
-    let (env, admin, client) = setup();
-    let merchant = Address::generate(&env);
-    let payer = Address::generate(&env);
-    let id = create_basic_invoice(&env, &client, &merchant);
-    client.mark_paid(&admin, &id, &payer, &MaybeBytes::None, &MaybeAddress::None);
-    client.request_refund(&payer, &id);
-    assert_eq!(client.get_refund_requested_ids_page(&0, &10).len(), 1);
-
-    client.process_refund(&admin, &id);
-    assert_eq!(client.get_refund_requested_ids_page(&0, &10).len(), 0);
-}
-
-#[test]
-fn test_refund_request_index_multiple_concurrent_requests() {
+fn test_total_refunded_accumulates_across_refunds() {
     let (env, admin, client) = setup();
     let merchant = Address::generate(&env);
     let payer = Address::generate(&env);
 
     let id1 = create_basic_invoice(&env, &client, &merchant);
+    client.mark_paid(&admin, &id1, &payer, &MaybeBytes::None, &MaybeAddress::None);
+    client.request_refund(&payer, &id1);
+    client.approve_refund(&admin, &id1);
+    assert_eq!(client.get_total_refunded(), 10_250_000);
+
     let id2 = create_basic_invoice(&env, &client, &merchant);
-    let id3 = create_basic_invoice(&env, &client, &merchant);
-
-    for id in [id1, id2, id3] {
-        client.mark_paid(&admin, &id, &payer, &MaybeBytes::None, &MaybeAddress::None);
-        client.request_refund(&payer, &id);
-    }
-
-    let page = client.get_refund_requested_ids_page(&0, &10);
-    assert_eq!(page.len(), 3);
-    assert_eq!(page.get(0).unwrap(), id1);
-    assert_eq!(page.get(1).unwrap(), id2);
-    assert_eq!(page.get(2).unwrap(), id3);
-
-    // Removing one leaves the others intact.
+    client.mark_paid(&admin, &id2, &payer, &MaybeBytes::None, &MaybeAddress::None);
+    client.request_refund(&payer, &id2);
     client.approve_refund(&admin, &id2);
-    let page = client.get_refund_requested_ids_page(&0, &10);
-    assert_eq!(page.len(), 2);
-    assert_eq!(page.get(0).unwrap(), id1);
-    assert_eq!(page.get(1).unwrap(), id3);
+    assert_eq!(client.get_total_refunded(), 20_500_000);
 }
 
 #[test]
-fn test_refund_request_index_paging_start_and_limit() {
-    let (env, admin, client) = setup();
-    let merchant = Address::generate(&env);
-    let payer = Address::generate(&env);
-
-    let mut ids = std::vec::Vec::new();
-    for _ in 0..5 {
-        let id = create_basic_invoice(&env, &client, &merchant);
-        client.mark_paid(&admin, &id, &payer, &MaybeBytes::None, &MaybeAddress::None);
-        client.request_refund(&payer, &id);
-        ids.push(id);
-    }
-
-    let page = client.get_refund_requested_ids_page(&2, &2);
-    assert_eq!(page.len(), 2);
-    assert_eq!(page.get(0).unwrap(), ids[2]);
-    assert_eq!(page.get(1).unwrap(), ids[3]);
-
-    let tail = client.get_refund_requested_ids_page(&4, &10);
-    assert_eq!(tail.len(), 1);
-    assert_eq!(tail.get(0).unwrap(), ids[4]);
-}
-
-#[test]
-fn test_refund_request_index_limit_clamped_to_max_page_limit() {
+fn test_failed_refund_does_not_increment_total_refunded() {
     let (env, admin, client) = setup();
     let merchant = Address::generate(&env);
     let payer = Address::generate(&env);
 
     let id = create_basic_invoice(&env, &client, &merchant);
     client.mark_paid(&admin, &id, &payer, &MaybeBytes::None, &MaybeAddress::None);
-    client.request_refund(&payer, &id);
-
-    let page = client.get_refund_requested_ids_page(&0, &u32::MAX);
-    assert_eq!(page.len(), 1);
-    assert_eq!(page.get(0).unwrap(), id);
+    // Approving without a refund request must fail and leave the metric untouched.
+    let err = client.try_approve_refund(&admin, &id).unwrap_err().unwrap();
+    assert_eq!(err, InvoiceError::NotRefundRequested);
+    assert_eq!(client.get_total_refunded(), 0);
 }
 
 #[test]
-fn test_refund_request_index_out_of_range_start_returns_empty() {
+fn test_total_refunded_overflow_returns_typed_error() {
     let (env, admin, client) = setup();
     let merchant = Address::generate(&env);
     let payer = Address::generate(&env);
+
+    // Seed the stored total near i128::MAX so the next refund overflows.
+    env.as_contract(&client.address, || {
+        env.storage()
+            .instance()
+            .set(&invoice::DataKey::TotalRefunded, &(i128::MAX - 1));
+    });
 
     let id = create_basic_invoice(&env, &client, &merchant);
     client.mark_paid(&admin, &id, &payer, &MaybeBytes::None, &MaybeAddress::None);
     client.request_refund(&payer, &id);
 
-    let page = client.get_refund_requested_ids_page(&5, &10);
-    assert_eq!(page.len(), 0);
+    let err = client.try_approve_refund(&admin, &id).unwrap_err().unwrap();
+    assert_eq!(err, InvoiceError::Overflow);
+    // The stored total must remain unchanged after the failed refund.
+    assert_eq!(client.get_total_refunded(), i128::MAX - 1);
+}
+
+// ─── refund window boundaries ─────────────────────────────────────────────────
+
+#[test]
+fn test_request_refund_default_zero_window_has_no_limit() {
+    let (env, admin, client) = setup();
+    let merchant = Address::generate(&env);
+    let payer = Address::generate(&env);
+    let id = create_basic_invoice(&env, &client, &merchant);
+    client.mark_paid(&admin, &id, &payer, &MaybeBytes::None, &MaybeAddress::None);
+
+    // Advance far beyond any reasonable window; default window is 0 (no limit).
+    env.ledger().with_mut(|l| l.timestamp += 1_000_000);
+    client.request_refund(&payer, &id);
+    assert_eq!(
+        client.get_invoice(&id).status,
+        InvoiceStatus::RefundRequested
+    );
+}
+
+#[test]
+fn test_request_refund_window_boundaries() {
+    let (env, admin, client) = setup();
+    let merchant = Address::generate(&env);
+    let payer = Address::generate(&env);
+    let window: u64 = 3600;
+    client.set_refund_window(&admin, &window);
+    assert_eq!(client.get_refund_window(), window);
+
+    // Before the deadline: allowed.
+    let id_before = create_basic_invoice(&env, &client, &merchant);
+    client.mark_paid(
+        &admin,
+        &id_before,
+        &payer,
+        &MaybeBytes::None,
+        &MaybeAddress::None,
+    );
+    let paid_at = env.ledger().timestamp();
+    env.ledger().with_mut(|l| l.timestamp = paid_at + window - 1);
+    client.request_refund(&payer, &id_before);
+    assert_eq!(
+        client.get_invoice(&id_before).status,
+        InvoiceStatus::RefundRequested
+    );
+
+    // Exactly at the deadline: rejected.
+    let id_at = create_basic_invoice(&env, &client, &merchant);
+    client.mark_paid(
+        &admin,
+        &id_at,
+        &payer,
+        &MaybeBytes::None,
+        &MaybeAddress::None,
+    );
+    let paid_at = env.ledger().timestamp();
+    env.ledger().with_mut(|l| l.timestamp = paid_at + window);
+    let err = client.try_request_refund(&payer, &id_at).unwrap_err().unwrap();
+    assert_eq!(err, InvoiceError::RefundWindowClosed);
+
+    // After the deadline: rejected.
+    let id_after = create_basic_invoice(&env, &client, &merchant);
+    client.mark_paid(
+        &admin,
+        &id_after,
+        &payer,
+        &MaybeBytes::None,
+        &MaybeAddress::None,
+    );
+    let paid_at = env.ledger().timestamp();
+    env.ledger().with_mut(|l| l.timestamp = paid_at + window + 1);
+    let err = client
+        .try_request_refund(&payer, &id_after)
+        .unwrap_err()
+        .unwrap();
+    assert_eq!(err, InvoiceError::RefundWindowClosed);
 }

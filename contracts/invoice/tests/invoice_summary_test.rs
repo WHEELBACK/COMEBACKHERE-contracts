@@ -244,3 +244,87 @@ fn summary_of_an_unknown_invoice_is_not_found() {
     let err = f.client.try_get_invoice_summary(&999).unwrap_err().unwrap();
     assert_eq!(err, InvoiceError::NotFound);
 }
+
+#[test]
+fn summary_matrix_covers_every_lifecycle_state_and_field() {
+    let f = setup();
+
+    // Pending: created, never paid.
+    let pending_id = create(&f);
+
+    // Paid: settled in full.
+    let paid_id = create(&f);
+    pay(&f, paid_id);
+
+    // RefundRequested: payer asked for a refund, admin has not decided yet.
+    let refund_requested_id = create(&f);
+    pay(&f, refund_requested_id);
+    f.client.request_refund(&f.payer, &refund_requested_id);
+
+    // Released: escrow released to the merchant.
+    let released_id = create(&f);
+    pay(&f, released_id);
+    f.client.release_escrow(&f.admin, &released_id);
+
+    // Refunded: refund approved and paid back out.
+    let refunded_id = create(&f);
+    pay(&f, refunded_id);
+    f.client.request_refund(&f.payer, &refunded_id);
+    f.client.approve_refund(&f.admin, &refunded_id);
+
+    let cases = [
+        (pending_id, InvoiceStatus::Pending, 0, GROSS_USDC),
+        (paid_id, InvoiceStatus::Paid, GROSS_USDC, 0),
+        (
+            refund_requested_id,
+            InvoiceStatus::RefundRequested,
+            GROSS_USDC,
+            0,
+        ),
+        (released_id, InvoiceStatus::Released, GROSS_USDC, 0),
+        (refunded_id, InvoiceStatus::Refunded, GROSS_USDC, 0),
+    ];
+
+    for (id, expected_status, expected_paid, expected_remaining) in cases {
+        let invoice = f.client.get_invoice(&id);
+        let summary = f.client.get_invoice_summary(&id);
+
+        // Every field of the summary must match the underlying invoice record.
+        assert_eq!(summary.id, invoice.id, "invoice {id}: id");
+        assert_eq!(summary.status, invoice.status, "invoice {id}: status");
+        assert_eq!(
+            summary.amount_usdc, invoice.amount_usdc,
+            "invoice {id}: amount_usdc"
+        );
+        assert_eq!(
+            summary.gross_usdc, invoice.gross_usdc,
+            "invoice {id}: gross_usdc"
+        );
+        assert_eq!(
+            summary.expires_at, invoice.expires_at,
+            "invoice {id}: expires_at"
+        );
+
+        // And the derived payment fields must match the expected state.
+        assert_eq!(summary.status, expected_status, "invoice {id}: status");
+        assert_eq!(summary.paid_usdc, expected_paid, "invoice {id}: paid_usdc");
+        assert_eq!(
+            summary.remaining_usdc, expected_remaining,
+            "invoice {id}: remaining_usdc"
+        );
+        assert_eq!(
+            summary.paid_usdc + summary.remaining_usdc,
+            summary.gross_usdc,
+            "invoice {id}: paid + remaining must reconstruct gross"
+        );
+    }
+}
+
+#[test]
+fn missing_invoice_summary_returns_not_found() {
+    let f = setup();
+
+    // An id that was never created must surface NotFound rather than a default.
+    let err = f.client.try_get_invoice_summary(&42).unwrap_err().unwrap();
+    assert_eq!(err, InvoiceError::NotFound);
+}

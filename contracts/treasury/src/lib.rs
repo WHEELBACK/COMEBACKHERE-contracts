@@ -68,6 +68,9 @@ impl TreasuryContract {
             .set(&DataKey::SettlementExpirySecs, &(7u64 * 24 * 60 * 60));
         env.storage()
             .instance()
+            .set(&DataKey::SchemaVersion, &SCHEMA_VERSION);
+        env.storage()
+            .instance()
             .set(&DataKey::Signer(admin.clone()), &1u32);
         let mut signer_list = Vec::new(&env);
         signer_list.push_back(admin.clone());
@@ -95,7 +98,42 @@ impl TreasuryContract {
             .extend_ttl(MIN_TTL_LEDGERS, TARGET_TTL_LEDGERS);
         Ok(())
     }
+
+    /// Returns whether `signer` has already approved the settlement `settlement_id`
+    /// (#1170). Lightweight read so clients do not have to load and scan the full
+    /// `Settlement` record. Errors with `SettlementNotFound` for unknown ids.
+    pub fn has_signer_approved(
+        env: Env,
+        settlement_id: u64,
+        signer: Address,
+    ) -> Result<bool, TreasuryError> {
+        settlements::has_signer_approved(env, settlement_id, signer)
+    }
+
+    /// Returns a page of the signer list starting at `start` with at most `limit`
+    /// entries (#1171). Ordering is stable (insertion order of `SignerList`).
+    /// `get_all_signers` remains available for compatibility.
+    pub fn get_all_signers_page(env: Env, start: u32, limit: u32) -> Vec<Address> {
+        signers::get_all_signers_page(env, start, limit)
+    }
+
+    /// Proposes several settlements in a single transaction (#1172), bounded by
+    /// `MAX_BATCH_SIZE`. Requires signer auth once and validates each item's
+    /// amount and compliance gate. Emits `settlement_proposed` per created
+    /// settlement.
+    pub fn batch_propose_settlements(
+        env: Env,
+        signer: Address,
+        items: Vec<(Address, i128)>,
+    ) -> Result<Vec<u64>, TreasuryError> {
+        settlements::batch_propose_settlements(env, signer, items)
+    }
 }
+
+/// Current storage/ABI schema version for the treasury contract (#1168).
+/// Bumped whenever the persisted `DataKey` layout or entrypoint ABI changes in a
+/// backwards-incompatible way. See `docs/STORAGE_VERSIONING.md`.
+pub(crate) const SCHEMA_VERSION: u32 = 1;
 
 /// Maximum number of tokens allowed in the allowlist to prevent unbounded storage growth.
 pub(crate) const MAX_ALLOWED_TOKENS: u32 = 20;
@@ -377,3 +415,38 @@ pub(crate) fn record_deposit_reference(env: &Env, ref_id: &Bytes) -> Result<(), 
 
 #[cfg(test)]
 extern crate std;
+
+#[cfg(test)]
+mod schema_version_tests {
+    use super::*;
+    use soroban_sdk::testutils::Address as _;
+
+    #[test]
+    fn initialize_sets_schema_version() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let admin = Address::generate(&env);
+        let signers = Vec::new(&env);
+
+        TreasuryContract::initialize(env.clone(), admin, 1, signers).unwrap();
+
+        let stored: u32 = env
+            .storage()
+            .instance()
+            .get(&DataKey::SchemaVersion)
+            .unwrap();
+        assert_eq!(stored, SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn get_schema_version_reads_back_initialized_value() {
+        let env = Env::default();
+        env.mock_all_auths();
+        let admin = Address::generate(&env);
+        let signers = Vec::new(&env);
+
+        TreasuryContract::initialize(env.clone(), admin, 1, signers).unwrap();
+
+        assert_eq!(TreasuryContract::get_schema_version(env), SCHEMA_VERSION);
+    }
+}
