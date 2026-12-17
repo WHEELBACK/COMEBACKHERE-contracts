@@ -1189,6 +1189,17 @@ impl TreasuryContract {
     }
 
     /// Returns the current list of allowed token contract addresses.
+    /// Stable insertion-order token page, capped at MAX_ALLOWED_TOKENS (20).
+    pub fn get_allowed_tokens_page(env: Env, start: u32, limit: u32) -> Vec<Address> {
+        let tokens = Self::get_allowed_tokens(env.clone());
+        let mut page = Vec::new(&env);
+        let end = start.saturating_add(limit.min(MAX_ALLOWED_TOKENS)).min(tokens.len());
+        for index in start..end {
+            if let Some(token) = tokens.get(index) { page.push_back(token); }
+        }
+        page
+    }
+
     pub fn get_allowed_tokens(env: Env) -> Vec<Address> {
         env.storage()
             .instance()
