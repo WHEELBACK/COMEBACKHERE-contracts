@@ -447,3 +447,13 @@ relative ordering of remaining tokens.
 unknown settlement or a past-end start returns an empty vector. Saturating bounds
 handle very large input values. `get_disputes_by_settlement` is the legacy full
 vector reader retained for compatibility.
+
+### Pending signer-change pagination
+
+Already available: `list_pending_signer_changes(start_after, limit)` uses an
+exclusive proposal-ID cursor (pass 0 initially), returns only Pending proposals
+in ascending ID order, and caps the output at 50. Use the last returned ID as the
+next cursor. Executed/cancelled proposals are omitted; zero limit returns an empty
+page. It scans historical IDs to find pending proposals, so the cap bounds the
+returned page rather than the total historical scan cost. This change confirms
+the existing ABI and deliberately preserves its cursor semantics.
