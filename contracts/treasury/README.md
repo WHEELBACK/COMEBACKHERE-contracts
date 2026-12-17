@@ -439,3 +439,11 @@ locked out by a mistyped or compromised successor address.
 capped at 20 items. Zero limit, empty lists and past-end offsets return an empty
 vector. Saturating addition handles large offsets safely. Removal preserves the
 relative ordering of remaining tokens.
+
+### Paginated disputes
+
+`get_disputes_by_settlement_page(settlement_id, start, limit)` returns at most
+50 records in insertion/ID order. Start is a zero-based offset; zero limit,
+unknown settlement or a past-end start returns an empty vector. Saturating bounds
+handle very large input values. `get_disputes_by_settlement` is the legacy full
+vector reader retained for compatibility.
