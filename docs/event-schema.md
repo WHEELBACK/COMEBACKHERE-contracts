@@ -356,3 +356,9 @@ Topics remain `(Symbol("settlement_expiry_updated"),)`; data is now
 payload. Update indexer decoding when deploying this version. The existing `u64`
 configuration domain is preserved: zero means immediate eligibility for expiry;
 the getter defaults to seven days before configuration.
+
+### Treasury: timelock_delay_updated
+
+Topics: `(Symbol("timelock_delay_updated"),)`; data:
+`(old_seconds: u64, new_seconds: u64)`. Emitted by the stored-admin authenticated
+delay setter after bounds validation. Existing proposals keep their timestamps.
