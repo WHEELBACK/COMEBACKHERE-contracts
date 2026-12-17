@@ -19,7 +19,7 @@
 //!   view entrypoint, the transferred amount and the emitted event cannot
 //!   disagree about what the customer receives (#71).
 
-use crate::invoice::{Invoice, InvoiceError, MaybeAddress};
+use crate::invoice::{DataKey, Invoice, InvoiceError, MaybeAddress};
 use soroban_sdk::{contracttype, token, Address, Env};
 
 /// Denominator for basis-point fee parameters: `10_000` bps = 100%.
@@ -280,12 +280,34 @@ pub fn transfer_net_refund(
     }
 }
 
+/// Adds `gross_amount` to the cumulative `DataKey::TotalRefunded` metric
+/// (#1154) and writes the new total back to persistent storage.
+///
+/// Called exactly once per successful refund, *after* the payout transfer has
+/// succeeded, so a failed payout can never inflate the metric. The addition is
+/// checked: an overflow returns [`InvoiceError::ArithmeticOverflow`] rather
+/// than trapping.
+pub fn record_total_refunded(env: &Env, gross_amount: i128) -> Result<i128, InvoiceError> {
+    let key = DataKey::TotalRefunded;
+    let current: i128 = env.storage().persistent().get(&key).unwrap_or(0);
+    let total = current
+        .checked_add(gross_amount)
+        .ok_or(InvoiceError::ArithmeticOverflow)?;
+    env.storage().persistent().set(&key, &total);
+    env.storage()
+        .persistent()
+        .extend_ttl(&key, crate::invoice::PERSISTENT_TTL_THRESHOLD, crate::invoice::PERSISTENT_TTL_EXTEND_TO);
+    Ok(total)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        calculate_net_refund, NetRefund, BPS_DENOMINATOR, MAX_REFUND_FEE_BPS, REFUND_NETWORK_FEE,
+        calculate_net_refund, record_total_refunded, NetRefund, BPS_DENOMINATOR,
+        MAX_REFUND_FEE_BPS, REFUND_NETWORK_FEE,
     };
-    use crate::invoice::InvoiceError;
+    use crate::invoice::{DataKey, InvoiceError};
+    use soroban_sdk::Env;
 
     /// 10 USDC at 7 decimals — the amount shape a real invoice carries.
     const TEN_USDC: i128 = 100_000_000;
@@ -508,6 +530,31 @@ mod tests {
     /// `refund_processed` event, so a reorder here reshuffles published event
     /// data and stored records. It has to be a deliberate change, not an
     /// accident.
+    /// The cumulative metric starts at zero, accumulates each gross refund, and
+    /// reports a typed error instead of wrapping when the total would overflow.
+    #[test]
+    fn total_refunded_accumulates_and_rejects_overflow() {
+        let env = Env::default();
+        assert_eq!(env.storage().persistent().get::<_, i128>(&DataKey::TotalRefunded), None);
+
+        assert_eq!(record_total_refunded(&env, 1_000), Ok(1_000));
+        assert_eq!(record_total_refunded(&env, 2_500), Ok(3_500));
+        assert_eq!(
+            env.storage().persistent().get::<_, i128>(&DataKey::TotalRefunded),
+            Some(3_500)
+        );
+
+        assert_eq!(
+            record_total_refunded(&env, i128::MAX),
+            Err(InvoiceError::ArithmeticOverflow)
+        );
+        // The failed increment must not have altered the stored total.
+        assert_eq!(
+            env.storage().persistent().get::<_, i128>(&DataKey::TotalRefunded),
+            Some(3_500)
+        );
+    }
+
     #[test]
     fn net_refund_layout_is_stable() {
         let refund = NetRefund {

@@ -131,6 +131,7 @@ fn every_variant_serializes_uniquely() {
                 DataKey::RoleMember(InvoiceRole::PauseGuardian, addr_a.clone()),
             ),
         ),
+        ("TotalRefunded", xdr(&env, DataKey::TotalRefunded)),
     ]);
 }
 

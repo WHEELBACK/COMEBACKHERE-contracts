@@ -12,9 +12,9 @@ use crate::refund::{
 use crate::validation::{require_admin, require_not_paused};
 use crate::{
     DataKey, Invoice, InvoiceContract, InvoiceContractArgs, InvoiceContractClient, InvoiceError,
-    InvoiceStatus, MaybeAddress, NetRefund,
+    InvoiceStatus, MaybeAddress, NetRefund, MAX_BATCH_SIZE,
 };
-use soroban_sdk::{contractimpl, Address, Env};
+use soroban_sdk::{contractimpl, Address, Env, Vec};
 
 #[contractimpl]
 impl InvoiceContract {
@@ -85,28 +85,45 @@ impl InvoiceContract {
     pub fn approve_refund(env: Env, admin: Address, id: u64) -> Result<(), InvoiceError> {
         require_admin(&env, &admin)?;
         require_not_paused(&env)?;
+        approve_refund_inner(&env, id)
+    }
 
-        let mut invoice: Invoice = env
-            .storage()
-            .persistent()
-            .get(&DataKey::Invoice(id))
-            .ok_or(InvoiceError::NotFound)?;
+    /// Approve multiple refund requests in a single transaction. Admin-only.
+    ///
+    /// The admin is authenticated once for the whole batch. `ids` must not
+    /// exceed [`MAX_BATCH_SIZE`], otherwise `BatchTooLarge` is returned.
+    ///
+    /// Skip semantics: any id that does not exist (`NotFound`) or whose status
+    /// is not `RefundRequested` is silently skipped rather than failing the
+    /// batch. Only invoices that are actually approved are counted in the
+    /// returned total, and `refund_approved` is emitted for each of them.
+    ///
+    /// Errors: `BatchTooLarge`, `PaymentStateInconsistent` (from an eligible
+    /// invoice), plus auth/pause errors.
+    pub fn batch_approve_refunds(
+        env: Env,
+        admin: Address,
+        ids: Vec<u64>,
+    ) -> Result<u32, InvoiceError> {
+        require_admin(&env, &admin)?;
+        require_not_paused(&env)?;
 
-        if invoice.status != InvoiceStatus::RefundRequested {
-            return Err(InvoiceError::NotRefundRequested);
+        if ids.len() > MAX_BATCH_SIZE {
+            return Err(InvoiceError::BatchTooLarge);
         }
-        verify_payment_state(&invoice)?;
 
-        invoice.status = InvoiceStatus::Refunded;
-        crate::store_invoice(&env, &invoice)?;
-        append_history(
-            &env,
-            id,
-            InvoiceStatus::RefundRequested,
-            InvoiceStatus::Refunded,
-        );
-        events::refund_approved(&env, id, &invoice);
-        Ok(())
+        let mut approved: u32 = 0;
+        for id in ids.iter() {
+            let invoice: Option<Invoice> = env.storage().persistent().get(&DataKey::Invoice(id));
+            match invoice {
+                Some(inv) if inv.status == InvoiceStatus::RefundRequested => {
+                    approve_refund_inner(&env, id)?;
+                    approved += 1;
+                }
+                _ => continue,
+            }
+        }
+        Ok(approved)
     }
 
     /// Approve a refund **and** pay the payer out on-chain. Admin-only.
@@ -277,6 +294,15 @@ impl InvoiceContract {
         })
     }
 
+    /// Cumulative gross refund amount issued by `process_refund` across all
+    /// invoices. Returns `0` when no refund has been processed yet.
+    pub fn get_total_refunded(env: Env) -> i128 {
+        env.storage()
+            .instance()
+            .get(&DataKey::TotalRefunded)
+            .unwrap_or(0i128)
+    }
+
     /// Reject a refund request. Admin-only. Transitions RefundRequested → Paid.
     /// #70: the payment state is verified for the same reason as on
     /// `approve_refund` — a refund round-trip must not be able to land on an
@@ -306,4 +332,31 @@ impl InvoiceContract {
         events::refund_rejected(&env, id, &invoice);
         Ok(())
     }
+}
+
+/// Shared approval logic used by both `approve_refund` and
+/// `batch_approve_refunds`. Assumes admin auth and pause checks have already
+/// been performed by the caller.
+fn approve_refund_inner(env: &Env, id: u64) -> Result<(), InvoiceError> {
+    let mut invoice: Invoice = env
+        .storage()
+        .persistent()
+        .get(&DataKey::Invoice(id))
+        .ok_or(InvoiceError::NotFound)?;
+
+    if invoice.status != InvoiceStatus::RefundRequested {
+        return Err(InvoiceError::NotRefundRequested);
+    }
+    verify_payment_state(&invoice)?;
+
+    invoice.status = InvoiceStatus::Refunded;
+    crate::store_invoice(env, &invoice)?;
+    append_history(
+        env,
+        id,
+        InvoiceStatus::RefundRequested,
+        InvoiceStatus::Refunded,
+    );
+    events::refund_approved(env, id, &invoice);
+    Ok(())
 }

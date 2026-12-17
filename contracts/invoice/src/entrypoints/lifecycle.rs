@@ -11,6 +11,10 @@ use crate::{
 };
 use soroban_sdk::{contractimpl, Address, Env, Vec};
 
+/// Upper bound on the number of merchant index entries scanned by
+/// `get_merchant_pending_count`, keeping the read bounded for large indexes.
+pub const MAX_MERCHANT_PENDING_SCAN: u32 = 500;
+
 #[contractimpl]
 impl InvoiceContract {
     // --- #58: merchant invoice nonce ---
@@ -347,6 +351,47 @@ impl InvoiceContract {
             }
         }
         page
+    }
+
+    /// #1153: return the number of currently `Pending` invoices for `merchant`.
+    ///
+    /// Walks the merchant's invoice index (`MerchantInvoiceCount` +
+    /// `MerchantInvoiceIndex`) and counts entries whose stored invoice is still
+    /// `Pending`. Invoices that have been paid, cancelled, or expired are not
+    /// counted.
+    ///
+    /// Cost: O(n) in the merchant's total invoice count, with one persistent
+    /// storage read per indexed invoice. The scan is bounded to at most
+    /// [`MAX_MERCHANT_PENDING_SCAN`] index entries so a merchant with a very
+    /// large index cannot make this read unbounded; if the merchant has more
+    /// invoices than that cap, the returned count only reflects the first
+    /// `MAX_MERCHANT_PENDING_SCAN` entries of the index.
+    pub fn get_merchant_pending_count(env: Env, merchant: Address) -> u32 {
+        let total: u64 = env
+            .storage()
+            .persistent()
+            .get(&DataKey::MerchantInvoiceCount(merchant.clone()))
+            .unwrap_or(0);
+        let scan_end = total.min(u64::from(MAX_MERCHANT_PENDING_SCAN));
+        let mut pending: u32 = 0;
+        for i in 0..scan_end {
+            if let Some(id) = env
+                .storage()
+                .persistent()
+                .get::<DataKey, u64>(&DataKey::MerchantInvoiceIndex(merchant.clone(), i))
+            {
+                if let Some(invoice) = env
+                    .storage()
+                    .persistent()
+                    .get::<DataKey, Invoice>(&DataKey::Invoice(id))
+                {
+                    if invoice.status == InvoiceStatus::Pending {
+                        pending = pending.saturating_add(1);
+                    }
+                }
+            }
+        }
+        pending
     }
 
     /// #711: return a page of invoice IDs that `payer` paid.

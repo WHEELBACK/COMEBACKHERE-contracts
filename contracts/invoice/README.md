@@ -17,12 +17,15 @@ The Invoice contract manages the lifecycle of merchant invoices, from creation t
 | `get_invoice_status` | None          | `id: u64`                                                                                                                                                        | `Result<InvoiceStatus, InvoiceError>` | `NotFound`                                                                                                |
 | `get_invoice_summary` | None         | `id: u64`                                                                                                                                                        | `Result<InvoiceSummary, InvoiceError>`  | `NotFound`                                                                                                |
 | `get_invoices_by_merchant` | None     | `merchant: Address, start: u32, limit: u32`                                                                                                                     | `Vec<u64>`                              | None                                                                                                     |
+| `get_merchant_pending_count` | None   | `merchant: Address`                                                                                                                                              | `u32`                                   | None (scans the merchant index; O(n) in the merchant's indexed invoices)                                  |
 | `get_invoices_by_payer` | None        | `payer: Address, start: u32, limit: u32`                                                                                                                        | `Vec<u64>`                              | None                                                                                                     |
+| `get_total_refunded` | None          | None                                                                                                                                                             | `i128`                                  | None                                                                                                      |
 | `batch_get_invoice_status` | None    | `ids: Vec<u64>`                                                                                                                                                  | `Vec<Result<InvoiceStatus, InvoiceError>>` | Per-ID `NotFound`                                                                                     |
 | `cancel_invoice`     | `caller`      | `caller: Address, id: u64`                                                                                                                                       | `Result<(), InvoiceError>`            | `Unauthorized`, `ContractPaused`, `NotFound`, `NotPending`                                                |
 | `batch_expire`       | `admin`       | `admin: Address, ids: Vec<u64>`                                                                                                                                  | `Result<u32, InvoiceError>`           | `Unauthorized`                                                                                            |
 | `request_refund`     | `payer`       | `payer: Address, id: u64`                                                                                                                                        | `Result<(), InvoiceError>`            | `Unauthorized`, `ContractPaused`, `NotFound`, `NotPaid`                                                   |
 | `reject_refund`      | `admin`       | `admin: Address, id: u64`                                                                                                                                        | `Result<(), InvoiceError>`            | `Unauthorized`, `ContractPaused`, `NotFound`, `NotRefundRequested`                                        |
+| `batch_approve_refunds` | `admin`    | `admin: Address, ids: Vec<u64>`                                                                                                                                  | `Result<u32, InvoiceError>`           | `Unauthorized`, `ContractPaused`, `BatchTooLarge` (more than `MAX_BATCH_SIZE` IDs); non-`RefundRequested` IDs are skipped |
 | `pause`              | `admin`       | `admin: Address`                                                                                                                                                 | `Result<(), InvoiceError>`            | `Unauthorized`                                                                                            |
 | `unpause`            | `admin`       | `admin: Address`                                                                                                                                                 | `Result<(), InvoiceError>`            | `Unauthorized`                                                                                            |
 | `extend_expiry`      | `merchant`    | `merchant: Address, id: u64, additional_seconds: u64`                                                                                                            | `Result<u64, InvoiceError>`           | `Unauthorized`, `ContractPaused`, `NotFound`, `NotPending`, `ZeroDuration`, `ExpiryOverflow`              |
@@ -31,10 +34,27 @@ The Invoice contract manages the lifecycle of merchant invoices, from creation t
 ## Invoice summaries and outstanding balances
 
 `get_invoice_summary` returns an `InvoiceSummary`: the list-view projection of an
-invoice (`id`, `status`, `amount_usdc`, `gross_usdc`, `paid_usdc`,
-`remaining_usdc`, `expires_at`). It is derived from the same storage record
-`get_invoice` reads, so it can never disagree with the full record, and it is
-the cheap way for a wallet to show "still owed" without replaying events.
+invoice. It is derived from the same storage record `get_invoice` reads, so it
+can never disagree with the full record, and it is the cheap way for a wallet to
+show "still owed" without replaying events. It takes a single `id: u64`
+parameter, requires no authorization, and returns `NotFound` for an unknown
+invoice ID.
+
+### `InvoiceSummary` fields
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `id` | `u64` | The invoice ID returned by `create_invoice`. |
+| `status` | `InvoiceStatus` | Current lifecycle status: `Pending`, `Paid`, `RefundRequested`, `Released`, `Refunded`, `Expired`, or `Cancelled`. |
+| `amount_usdc` | `i128` | The merchant's net amount in USDC base units (7 decimals). |
+| `gross_usdc` | `i128` | The gross amount the payer owes, including any fees. |
+| `paid_usdc` | `i128` | Amount collected so far: `0` until `mark_paid`, then `gross_usdc`. |
+| `remaining_usdc` | `i128` | Amount the payer still owes: `gross_usdc` while `Pending`, otherwise `0`. |
+| `expires_at` | `u64` | Ledger timestamp (seconds) after which a `Pending` invoice can no longer be paid. |
+| `payer` | `Option<Address>` | The address that paid the invoice, set by `mark_paid`; `None` while `Pending`, `Expired`, or `Cancelled`. |
+| `refund_requested_at` | `Option<u64>` | Ledger timestamp of the payer's `request_refund` call; `Some` only while `RefundRequested` (and preserved through `Refunded`). |
+| `refunded_at` | `Option<u64>` | Ledger timestamp of the admin's `approve_refund` call; `Some` only once `Refunded`. |
+| `released_at` | `Option<u64>` | Ledger timestamp of the admin's `release_escrow` call; `Some` only once `Released`. |
 
 `remaining_usdc` is the gross amount the payer still owes:
 
@@ -49,6 +69,116 @@ there is no intermediate partially-paid state: the figure drops from the full
 `gross_usdc` to `0` when `mark_paid` fires. Once per-invoice collected-amount
 accounting lands, this field reports the shortfall with no change to the rest of
 the summary.
+
+### Example summaries
+
+All examples use an invoice with `amount_usdc = 10_000_000` (10 USDC) and
+`gross_usdc = 10_500_000` (10.5 USDC).
+
+**Pending** — created, not yet paid:
+
+```json
+{
+  "id": 0,
+  "status": "Pending",
+  "amount_usdc": 10000000,
+  "gross_usdc": 10500000,
+  "paid_usdc": 0,
+  "remaining_usdc": 10500000,
+  "expires_at": 1735689600,
+  "payer": null,
+  "refund_requested_at": null,
+  "refunded_at": null,
+  "released_at": null
+}
+```
+
+**Paid** — `mark_paid` has fired; funds are held in escrow:
+
+```json
+{
+  "id": 0,
+  "status": "Paid",
+  "amount_usdc": 10000000,
+  "gross_usdc": 10500000,
+  "paid_usdc": 10500000,
+  "remaining_usdc": 0,
+  "expires_at": 1735689600,
+  "payer": "GPAYER...",
+  "refund_requested_at": null,
+  "refunded_at": null,
+  "released_at": null
+}
+```
+
+**RefundRequested** — the payer called `request_refund`; the admin has not yet
+approved or rejected it:
+
+```json
+{
+  "id": 0,
+  "status": "RefundRequested",
+  "amount_usdc": 10000000,
+  "gross_usdc": 10500000,
+  "paid_usdc": 10500000,
+  "remaining_usdc": 0,
+  "expires_at": 1735689600,
+  "payer": "GPAYER...",
+  "refund_requested_at": 1735690000,
+  "refunded_at": null,
+  "released_at": null
+}
+```
+
+**Released** — the admin called `release_escrow`; funds went to the merchant:
+
+```json
+{
+  "id": 0,
+  "status": "Released",
+  "amount_usdc": 10000000,
+  "gross_usdc": 10500000,
+  "paid_usdc": 10500000,
+  "remaining_usdc": 0,
+  "expires_at": 1735689600,
+  "payer": "GPAYER...",
+  "refund_requested_at": null,
+  "refunded_at": null,
+  "released_at": 1735695000
+}
+```
+
+**Refunded** — the admin approved the refund; funds went back to the payer:
+
+```json
+{
+  "id": 0,
+  "status": "Refunded",
+  "amount_usdc": 10000000,
+  "gross_usdc": 10500000,
+  "paid_usdc": 10500000,
+  "remaining_usdc": 0,
+  "expires_at": 1735689600,
+  "payer": "GPAYER...",
+  "refund_requested_at": 1735690000,
+  "refunded_at": 1735692000,
+  "released_at": null
+}
+```
+
+### get_invoice_summary
+
+```sh
+stellar contract invoke \
+  --id $INVOICE_CONTRACT \
+  --network $NETWORK \
+  -- get_invoice_summary \
+  --id 0
+```
+
+Returns the `InvoiceSummary` for invoice `0`, or `NotFound` if no such invoice
+exists.
+=======
 
 ## Payer index
 
@@ -72,6 +202,33 @@ the `invoice_paid` event stream.
 
 Invoices that have not been paid yet have no designated payer and belong to no
 payer index; `get_invoices_by_payer` returns an empty page for them.
+
+## Merchant pending count
+
+`get_merchant_pending_count(merchant)` returns the number of the merchant's
+invoices that are currently `Pending`, so integrators can display or enforce the
+per-merchant open-invoice cap (`MaxOpenInvoices` / `MerchantMaxOpenInvoices`)
+without loading the full invoice list. It walks the merchant's index and counts
+entries whose status is `Pending`, so the cost is O(n) in the number of indexed
+invoices for that merchant; for merchants with very large indexes, prefer
+paging `get_invoices_by_merchant` or indexing the event stream.
+
+## Batch refund approval
+
+`batch_approve_refunds(admin, ids)` approves multiple refund requests in one
+transaction, mirroring the other batch entrypoints. The admin must authorize the
+call and the contract must not be paused. Inputs larger than `MAX_BATCH_SIZE`
+are rejected with `BatchTooLarge`. IDs that are not in `RefundRequested` status
+(unknown, already approved, rejected, or otherwise) are skipped rather than
+failing the batch, and `refund_approved` is emitted for each invoice actually
+approved. The return value is the number of invoices approved.
+
+## Cumulative refunds
+
+`get_total_refunded()` returns the cumulative gross amount refunded by the
+contract across all invoices, incremented with checked arithmetic inside
+`process_refund`. It is a single read for dashboards and audits instead of
+summing `refund_approved` events.
 
 ## Merchant nonce lifecycle
 
