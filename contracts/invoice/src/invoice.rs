@@ -375,6 +375,10 @@ pub enum DataKey {
     /// Stored as an `i128`; incremented with checked arithmetic inside
     /// `process_refund` and read via `get_total_refunded`.
     TotalRefunded,
+    /// Append-only index of invoice IDs currently in `RefundRequested` status
+    /// (#1162). Maintained by `refund_request_index_add` / `_remove` in
+    /// `lib.rs`; read via `get_refund_requested_ids_page`.
+    RefundRequestIndex,
 }
 
 /// Granular roles that may modify a subset of the contract's parameters
