@@ -91,6 +91,7 @@ sequenceDiagram
 | `MerchantNonce(Address, u64)` | Persistent | `bool` | Idempotency guard; rejects duplicate merchant nonces |
 | `PayerIndexCount(Address)` | Persistent | `u64` | Number of invoices recorded in a payer's index (#711) |
 | `PayerIndexEntry(Address, u64)` | Persistent | `u64` | Payer → invoice ID index, appended in `mark_paid` order; capped at `MAX_PAYER_INDEX_ENTRIES` per payer (#711) |
+| `TotalRefunded` | Persistent | `i128` | Cumulative gross refund amount issued by the contract, incremented in `process_refund` with checked arithmetic; appended at the end of the enum per the append-only rule (#1154) |
 
 ### Treasury (`contracts/treasury`)
 

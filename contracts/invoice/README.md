@@ -17,12 +17,15 @@ The Invoice contract manages the lifecycle of merchant invoices, from creation t
 | `get_invoice_status` | None          | `id: u64`                                                                                                                                                        | `Result<InvoiceStatus, InvoiceError>` | `NotFound`                                                                                                |
 | `get_invoice_summary` | None         | `id: u64`                                                                                                                                                        | `Result<InvoiceSummary, InvoiceError>`  | `NotFound`                                                                                                |
 | `get_invoices_by_merchant` | None     | `merchant: Address, start: u32, limit: u32`                                                                                                                     | `Vec<u64>`                              | None                                                                                                     |
+| `get_merchant_pending_count` | None   | `merchant: Address`                                                                                                                                              | `u32`                                   | None (scans the merchant index; O(n) in the merchant's indexed invoices)                                  |
 | `get_invoices_by_payer` | None        | `payer: Address, start: u32, limit: u32`                                                                                                                        | `Vec<u64>`                              | None                                                                                                     |
+| `get_total_refunded` | None          | None                                                                                                                                                             | `i128`                                  | None                                                                                                      |
 | `batch_get_invoice_status` | None    | `ids: Vec<u64>`                                                                                                                                                  | `Vec<Result<InvoiceStatus, InvoiceError>>` | Per-ID `NotFound`                                                                                     |
 | `cancel_invoice`     | `caller`      | `caller: Address, id: u64`                                                                                                                                       | `Result<(), InvoiceError>`            | `Unauthorized`, `ContractPaused`, `NotFound`, `NotPending`                                                |
 | `batch_expire`       | `admin`       | `admin: Address, ids: Vec<u64>`                                                                                                                                  | `Result<u32, InvoiceError>`           | `Unauthorized`                                                                                            |
 | `request_refund`     | `payer`       | `payer: Address, id: u64`                                                                                                                                        | `Result<(), InvoiceError>`            | `Unauthorized`, `ContractPaused`, `NotFound`, `NotPaid`                                                   |
 | `reject_refund`      | `admin`       | `admin: Address, id: u64`                                                                                                                                        | `Result<(), InvoiceError>`            | `Unauthorized`, `ContractPaused`, `NotFound`, `NotRefundRequested`                                        |
+| `batch_approve_refunds` | `admin`    | `admin: Address, ids: Vec<u64>`                                                                                                                                  | `Result<u32, InvoiceError>`           | `Unauthorized`, `ContractPaused`, `BatchTooLarge` (more than `MAX_BATCH_SIZE` IDs); non-`RefundRequested` IDs are skipped |
 | `pause`              | `admin`       | `admin: Address`                                                                                                                                                 | `Result<(), InvoiceError>`            | `Unauthorized`                                                                                            |
 | `unpause`            | `admin`       | `admin: Address`                                                                                                                                                 | `Result<(), InvoiceError>`            | `Unauthorized`                                                                                            |
 
@@ -70,6 +73,33 @@ the `invoice_paid` event stream.
 
 Invoices that have not been paid yet have no designated payer and belong to no
 payer index; `get_invoices_by_payer` returns an empty page for them.
+
+## Merchant pending count
+
+`get_merchant_pending_count(merchant)` returns the number of the merchant's
+invoices that are currently `Pending`, so integrators can display or enforce the
+per-merchant open-invoice cap (`MaxOpenInvoices` / `MerchantMaxOpenInvoices`)
+without loading the full invoice list. It walks the merchant's index and counts
+entries whose status is `Pending`, so the cost is O(n) in the number of indexed
+invoices for that merchant; for merchants with very large indexes, prefer
+paging `get_invoices_by_merchant` or indexing the event stream.
+
+## Batch refund approval
+
+`batch_approve_refunds(admin, ids)` approves multiple refund requests in one
+transaction, mirroring the other batch entrypoints. The admin must authorize the
+call and the contract must not be paused. Inputs larger than `MAX_BATCH_SIZE`
+are rejected with `BatchTooLarge`. IDs that are not in `RefundRequested` status
+(unknown, already approved, rejected, or otherwise) are skipped rather than
+failing the batch, and `refund_approved` is emitted for each invoice actually
+approved. The return value is the number of invoices approved.
+
+## Cumulative refunds
+
+`get_total_refunded()` returns the cumulative gross amount refunded by the
+contract across all invoices, incremented with checked arithmetic inside
+`process_refund`. It is a single read for dashboards and audits instead of
+summing `refund_approved` events.
 
 ## Merchant nonce lifecycle
 
