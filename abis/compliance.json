@@ -47,7 +47,8 @@
     "set_tier_limit",
     "sweep_expired",
     "transfer_admin",
-    "unpause"
+    "unpause",
+    "refresh_ttl"
   ],
   "events": [
     "address_allow_expired",
