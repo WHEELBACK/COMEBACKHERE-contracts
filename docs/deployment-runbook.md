@@ -47,13 +47,22 @@ treasury additionally has a weighted multisig signer set gating
 this is correct for local development and **must not** be replicated as-is
 for mainnet.
 
-`compliance`, `invoice`, and `settlement-workflow` all support rotating that
-admin key later via a two-step `transfer_admin` / `accept_admin` handover, so a
-key compromised *after* deployment can be replaced without redeploying. The
-current admin nominates a successor, and the role only moves once the successor
-calls `accept_admin` — so a mistyped nomination is recoverable rather than a
-permanent loss of the contract. `treasury`'s admin is the exception: it has no
-`transfer_admin` entrypoint, and losing that key means redeploying.
+All four contracts (`compliance`, `invoice`, `treasury`, and
+`settlement-workflow`) support rotating that admin key later via a two-step
+`transfer_admin` / `accept_admin` handover, so a key compromised *after*
+deployment can be replaced without redeploying. The current admin nominates a
+successor, and the role only moves once the successor calls `accept_admin` — so
+a mistyped nomination is recoverable rather than a permanent loss of the
+contract.
+
+For `treasury`, the pending nomination is stored as a `PendingAdmin` record
+with an expiry (see `contracts/treasury/src/admin.rs`, #741): if the nominee
+does not call `accept_admin` before the expiry elapses, the nomination lapses
+and the current admin remains in place. The current admin can also withdraw a
+pending nomination at any time via `cancel_transfer_admin`. The same
+`transfer_admin` / `accept_admin` / `cancel_transfer_admin` entrypoints are
+available on the other three contracts.
+=======
 
 ### Key generation and custody
 

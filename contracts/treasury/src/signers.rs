@@ -10,6 +10,11 @@ use soroban_sdk::{contractimpl, Address, Env, String, Symbol, Vec};
 /// `set_signer_label` rejects any label longer than this to bound storage costs.
 pub(crate) const MAX_SIGNER_LABEL_LEN: u32 = 64;
 
+/// Maximum number of signers returned by a single `get_all_signers_page` call
+/// (#1171). Requests with a larger `limit` are clamped to this value so that
+/// responses stay within Soroban's response size limits.
+pub(crate) const MAX_SIGNER_PAGE_LIMIT: u64 = 50;
+
 #[contractimpl]
 impl TreasuryContract {
     /// Registers or updates the approval weight of `signer` (admin-only).
@@ -175,6 +180,64 @@ impl TreasuryContract {
                 .instance()
                 .get(&DataKey::SignerLabel(signer.clone()));
             result.push_back((signer, weight, label));
+        }
+        result
+    }
+
+    /// Returns a page of registered signers with their current weights and
+    /// optional human-readable labels (#1171).
+    ///
+    /// Ordering is stable: signers are returned in registration order (the
+    /// order in which they were first added via `set_signer`), so successive
+    /// pages can be walked by advancing `start` by the number of entries
+    /// returned. `start` is a zero-based offset into that list; a `start` at or
+    /// past the end of the list yields an empty vector.
+    ///
+    /// `limit` is clamped to `MAX_SIGNER_PAGE_LIMIT` (50) to bound response
+    /// size. A `limit` of `0` yields an empty vector.
+    pub fn get_all_signers_page(
+        env: Env,
+        start: u64,
+        limit: u64,
+    ) -> Vec<(Address, u32, Option<String>)> {
+        let list: Vec<Address> = env
+            .storage()
+            .instance()
+            .get(&DataKey::SignerList)
+            .unwrap_or_else(|| Vec::new(&env));
+        let mut result = Vec::new(&env);
+        let effective_limit = if limit > MAX_SIGNER_PAGE_LIMIT {
+            MAX_SIGNER_PAGE_LIMIT
+        } else {
+            limit
+        };
+        if effective_limit == 0 {
+            return result;
+        }
+        let total = list.len() as u64;
+        if start >= total {
+            return result;
+        }
+        let end = start.saturating_add(effective_limit).min(total);
+        let mut index: u64 = 0;
+        for signer in list.iter() {
+            if index >= start && index < end {
+                // Read-only path: no TTL extension, just targeted per-signer lookups.
+                let weight: u32 = env
+                    .storage()
+                    .instance()
+                    .get(&DataKey::Signer(signer.clone()))
+                    .unwrap_or(0);
+                let label: Option<String> = env
+                    .storage()
+                    .instance()
+                    .get(&DataKey::SignerLabel(signer.clone()));
+                result.push_back((signer, weight, label));
+            }
+            index += 1;
+            if index >= end {
+                break;
+            }
         }
         result
     }
