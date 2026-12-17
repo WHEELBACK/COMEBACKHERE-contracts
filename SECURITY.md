@@ -47,3 +47,11 @@ Out-of-scope:
 ## Disclosure policy
 
 We follow coordinated disclosure. We ask that you give us reasonable time to fix the issue before any public disclosure. We will credit reporters in the release notes unless anonymity is requested.
+
+
+## Supporting-contract follow-up
+
+The [supporting-contract threat model](docs/security/supporting-contracts-threat-model.md) inventories
+assets, authority, state machines, and review priorities for contracts outside
+the current external audit engagement. It is follow-up material, not an
+expansion of the audit scope or a claim that those contracts have been audited.
