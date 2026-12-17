@@ -130,6 +130,7 @@ fn every_variant_serializes_uniquely() {
         ("SignerChangeCount", xdr(&env, DataKey::SignerChangeCount)),
         ("SignerChange(1)", xdr(&env, DataKey::SignerChange(1))),
         ("SignerChange(2)", xdr(&env, DataKey::SignerChange(2))),
+        ("SchemaVersion", xdr(&env, DataKey::SchemaVersion)),
     ]);
 }
 
@@ -229,5 +230,6 @@ fn unit_variants_are_distinct() {
             "WithdrawalWindowSecs",
             xdr(&env, DataKey::WithdrawalWindowSecs),
         ),
+        ("SchemaVersion", xdr(&env, DataKey::SchemaVersion)),
     ]);
 }

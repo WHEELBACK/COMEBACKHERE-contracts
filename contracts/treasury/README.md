@@ -157,8 +157,10 @@ sequenceDiagram
 | `propose_partial_settlement` | `signer` | `signer: Address, merchant_address: Address, amount: i128` | `u64` | `ContractPaused`, `UnauthorizedSigner`, `InvalidAmount` |
 | `approve_settlement` | `signer` | `signer: Address, settlement_id: u64` | `Settlement` | `ContractPaused`, `UnauthorizedSigner`, `SettlementNotFound`, `AlreadyExecuted` |
 | `revoke_approval` | `signer` | `signer: Address, settlement_id: u64` | `Result<Settlement, TreasuryError>` | `ContractPaused`, `UnauthorizedSigner`, `SettlementNotFound`, `AlreadyExecuted`, `ApprovalNotFound` |
+| `batch_revoke_approvals` | `signer` | `signer: Address, ids: Vec<u64>` | `Result<Vec<Settlement>, TreasuryError>` | `ContractPaused`, `UnauthorizedSigner`, `BatchTooLarge` |
 | `approve_partial_settlement` | `signer` | `signer: Address, settlement_id: u64, partial_amount: i128` | `Settlement` | `ContractPaused`, `UnauthorizedSigner`, `SettlementNotFound`, `AlreadyExecuted`, `InvalidAmount` |
 | `batch_approve_settlements` | `signer` | `signer: Address, ids: Vec<u64>` | `Vec<Settlement>` | `ContractPaused`, `UnauthorizedSigner`, `BatchTooLarge`, `WeightOverflow` |
+| `batch_propose_settlements` | `signer` | `signer: Address, items: Vec<(Address, i128)>` | `Vec<u64>` | `ContractPaused`, `UnauthorizedSigner`, `BatchTooLarge`, `InvalidAmount`, `ComplianceCheckFailed` |
 | `execute_settlement` | `signer` | `signer: Address, settlement_id: u64, token_contract: Address` | `()` | `ContractPaused`, `UnauthorizedSigner`, `SettlementNotFound`, `SettlementOnHold`, `AlreadyExecuted`, `ThresholdNotConfigured`, `ThresholdNotMet`, `InvalidTokenContract`, `TokenNotAllowed` |
 | `partially_execute_settlement` | `signer` | `signer: Address, settlement_id: u64, partial_amount: i128, token_contract: Address` | `()` | `ContractPaused`, `UnauthorizedSigner`, `SettlementNotFound`, `AlreadyExecuted`, `ThresholdNotConfigured`, `ThresholdNotMet`, `InvalidTokenContract`, `InvalidAmount` |
 | `cancel_settlement` | `signer` | `signer: Address, settlement_id: u64` | `()` | `ContractPaused`, `UnauthorizedSigner`, `SettlementNotFound`, `SettlementNotCancellable` |
@@ -166,13 +168,19 @@ sequenceDiagram
 | `get_pending_settlements` | None | None | `Vec<Settlement>` | None |
 | `get_pending_settlements_page` | None | `start: u64, limit: u64` | `Vec<Settlement>` | None |
 | `get_settlement` | None | `settlement_id: u64` | `Settlement` | `SettlementNotFound` |
+| `has_signer_approved` | None | `settlement_id: u64, signer: Address` | `Result<bool, TreasuryError>` | `SettlementNotFound` |
+| `get_all_signers_page` | None | `start: u64, limit: u64` | `Vec<Address>` | None |
 | `update_threshold` (**deprecated**, #570 — bypasses the signer-change timelock; use `propose_signer_change`/`execute_signer_change` instead) | `admin` | `admin: Address, new_threshold: u32` | `Result<(), TreasuryError>` | `Unauthorized`, `ZeroThreshold` |
 | `pause` | `admin` | `admin: Address` | `()` | `Unauthorized` |
+| `pause_with_reason` | `admin` | `admin: Address, reason: Symbol` | `()` | `Unauthorized` |
+| `get_pause_reason` | None | None | `Option<Symbol>` | None |
+| `get_paused_at` | None | None | `Option<u64>` | None |
 | `unpause` | `admin` | `admin: Address` | `()` | `Unauthorized` |
 | `raise_dispute` | `claimant` | `claimant: Address, settlement_id: u64, counterparty: Address, amount: i128` | `u64` | `ContractPaused`, `Unauthorized`, `InvalidAmount` |
 | `resolve_dispute` | `admin` | `admin: Address, dispute_id: u64, in_favor_of_claimant: bool` | `()` | `Unauthorized`, `ContractPaused`, `DisputeNotFound`, `DisputeAlreadyResolved` |
 | `resolve_dispute_split` | `admin` | `admin: Address, dispute_id: u64, claimant_bps: u32, token_contract: Address` | `()` | `Unauthorized`, `ContractPaused`, `DisputeNotFound`, `DisputeAlreadyResolved`, `InvalidSplitRatio` |
 | `vote_dispute_resolution` | `signer` | `signer: Address, dispute_id: u64, in_favor_of_claimant: bool` | `()` | `ContractPaused`, `UnauthorizedSigner`, `DisputeNotFound`, `DisputeAlreadyResolved`, `ResolutionDirectionMismatch` |
+| `bump_dispute_ttl` | `admin` | `admin: Address, dispute_id: u64` | `Result<(), TreasuryError>` | `Unauthorized`, `DisputeNotFound` |
 | `deposit` | `from` | `from: Address, token_contract: Address, amount: i128` | `()` | `ContractPaused`, `Unauthorized`, `InvalidAmount` |
 | `withdraw` | `to` | `to: Address, token_contract: Address, amount: i128` | `()` | `ContractPaused`, `Unauthorized`, `InvalidAmount`, `InsufficientBalance`, `DestinationNotAllowed`, `WithdrawalLimitExceeded` |
 | `withdraw_all` | `admin` | `admin: Address, token_contract: Address, recipient: Address` | `()` | `Unauthorized`, `NotPaused`, `WithdrawalLimitExceeded` |
@@ -188,6 +196,40 @@ sequenceDiagram
 | `get_merchant_payout_address` | None | `merchant: Address` | `Option<Address>` | None |
 | `hold_settlement` | `admin` | `admin: Address, settlement_id: u64, reason: SettlementHoldReason` | `()` | `Unauthorized`, `SettlementNotFound`, `AlreadyExecuted` |
 | `release_hold` | `admin` | `admin: Address, settlement_id: u64` | `()` | `Unauthorized`, `SettlementNotFound`, `NotOnHold` |
+| `bump_settlement_ttl` | `admin` | `admin: Address, settlement_id: u64` | `()` | `Unauthorized`, `SettlementNotFound` |
+| `upgrade` | `admin` | `admin: Address, new_wasm_hash: BytesN<32>` | `()` | `Unauthorized` |
+| `get_schema_version` | None | None | `u32` | None |
+
+## `batch_propose_settlements` semantics
+
+`batch_propose_settlements` lets a signer propose several settlements in a single
+transaction. The signer's authorization is required once for the whole call, and
+the batch is bounded by `MAX_BATCH_SIZE` — submitting more than `MAX_BATCH_SIZE`
+items fails with `BatchTooLarge`.
+
+Each item is validated before any settlement is created: the amount must be
+positive (`InvalidAmount`), and when a `ComplianceId` is configured the compliance
+gate is checked for every item (`ComplianceCheckFailed`). Validation failures
+reject the whole batch so no partial state is left behind. Each created settlement
+emits a `settlement_proposed` event, and the returned `Vec<u64>` contains the new
+settlement IDs in the same order as the input items.
+
+## `has_signer_approved`
+
+`has_signer_approved(settlement_id, signer)` is a lightweight read that reports
+whether `signer` has already approved the given settlement, without requiring
+clients to load and scan the full `Settlement.approvals` list. It returns
+`SettlementNotFound` for unknown settlement IDs.
+
+## `get_all_signers_page`
+
+`get_all_signers_page(start, limit)` enumerates signers in pages so large signer
+sets can be read without exceeding response size limits. `start` is a zero-based
+offset into the signer list and `limit` is capped at `MAX_SIGNER_PAGE_LIMIT` (the
+maximum page size); larger values are clamped to that maximum. Ordering is stable:
+signers are returned in the same order as `get_all_signers`, so successive pages
+can be walked by advancing `start` by the number of entries returned. `get_all_signers`
+remains available for compatibility.
 
 ## `batch_approve_settlements` skip semantics
 
@@ -210,6 +252,63 @@ The following ID categories are skipped without error:
 stale batch. The returned `Vec<Settlement>` contains exactly the settlements that
 were approved in *this* call; previously-approved IDs in the same signer's list
 are deduplicated (no double-count of weight) and produce no error.
+
+## `batch_revoke_approvals` skip semantics
+
+`batch_revoke_approvals(signer, ids)` revokes the signer's approval on each
+settlement in `ids` in a single transaction, bounded by `MAX_BATCH_SIZE`. A batch
+larger than `MAX_BATCH_SIZE` fails with `BatchTooLarge` before any state is
+touched.
+
+Consistent with `batch_approve_settlements`, IDs that cannot be revoked are
+**silently skipped** rather than aborting the batch — a single bad ID never rolls
+back the revocations already recorded for valid IDs. The following categories are
+skipped without error:
+
+| Category | Settlement status | Notes |
+|----------|------------------|-------|
+| Unknown ID | *(no record exists)* | The ID was never proposed or has been pruned. |
+| Already executed | `Executed` or `PartiallyExecuted` | The settlement has been paid out. |
+| Expired | `Expired` | The settlement TTL elapsed before it was executed. |
+| Cancelled | `Cancelled` | An admin or signer cancelled the settlement. |
+| On hold | `OnHold` | Blocked by an open dispute; cannot be revoked until released. |
+| Not approved | `Pending` | The signer has no recorded approval on this settlement. |
+| Duplicate ID | any | Repeated IDs in the same call are deduplicated; weight is subtracted at most once. |
+
+Each successful revocation emits `settlement_approval_revoked` and subtracts the
+signer's weight from that settlement's `approval_weight`, saturating at zero so
+the subtraction can never underflow. The returned `Vec<Settlement>` contains
+exactly the settlements revoked in *this* call.
+
+## `bump_dispute_ttl`
+
+`bump_dispute_ttl(admin, dispute_id)` is an admin-only entrypoint that refreshes
+the TTL of a dispute that has received no votes or status changes for a long
+period (for example an idle `Raised` dispute that would otherwise archive).
+Dispute paths already bump TTL on activity; this entrypoint covers the idle case.
+It requires `admin` auth (`Unauthorized`) and returns `DisputeNotFound` for
+unknown IDs.
+
+## Pause reason and pause timestamp
+
+`pause_with_reason(admin, reason: Symbol)` pauses the treasury exactly like
+`pause(admin)` while also recording a short reason. `get_pause_reason()` returns
+`Option<Symbol>` — `Some(reason)` while paused with a recorded reason, `None`
+otherwise. `pause(admin)` continues to work unchanged and records no reason.
+
+`get_paused_at()` returns `Option<u64>` — the ledger timestamp at which the
+treasury was paused, or `None` when not paused. `pause` and `pause_with_reason`
+set it; `unpause` clears both the pause reason and the paused-at timestamp. A
+second pause call while already paused leaves the recorded timestamp unchanged.
+Event payloads remain backward compatible.
+
+## Storage keys
+
+| Key | Type | Written by | Cleared by |
+|-----|------|------------|------------|
+| `Paused` | `bool` | `pause`, `pause_with_reason` | `unpause` |
+| `PauseReason` | `Option<Symbol>` | `pause_with_reason` | `unpause` |
+| `PausedAt` | `Option<u64>` | `pause`, `pause_with_reason` | `unpause` |
 
 ## CLI usage examples
 
@@ -311,6 +410,22 @@ independent accounting paths by design.
 | `AdminHold` | An operator manually pauses a settlement for a reason not covered above. | Manual admin action |
 
 ---
+
+## Admin rotation
+
+Treasury admin handover uses a two-step, expiring handover (`PendingAdmin`, #741)
+implemented in `contracts/treasury/src/admin.rs`:
+
+- `transfer_admin(admin, new_admin)` — the current admin nominates a successor. The
+  nomination is stored as `PendingAdmin` with an expiry; it does not take effect
+  immediately.
+- `accept_admin(new_admin)` — the nominated address accepts the handover before the
+  expiry, at which point it becomes the admin.
+- `cancel_transfer_admin(admin)` — the current admin cancels a pending nomination.
+
+If the pending nomination expires before it is accepted, the handover lapses and the
+current admin remains in place. This two-step flow prevents an admin from being
+locked out by a mistyped or compromised successor address.
 
 ## Emergency force-cancel
 

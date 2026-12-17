@@ -32,10 +32,27 @@ The Invoice contract manages the lifecycle of merchant invoices, from creation t
 ## Invoice summaries and outstanding balances
 
 `get_invoice_summary` returns an `InvoiceSummary`: the list-view projection of an
-invoice (`id`, `status`, `amount_usdc`, `gross_usdc`, `paid_usdc`,
-`remaining_usdc`, `expires_at`). It is derived from the same storage record
-`get_invoice` reads, so it can never disagree with the full record, and it is
-the cheap way for a wallet to show "still owed" without replaying events.
+invoice. It is derived from the same storage record `get_invoice` reads, so it
+can never disagree with the full record, and it is the cheap way for a wallet to
+show "still owed" without replaying events. It takes a single `id: u64`
+parameter, requires no authorization, and returns `NotFound` for an unknown
+invoice ID.
+
+### `InvoiceSummary` fields
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `id` | `u64` | The invoice ID returned by `create_invoice`. |
+| `status` | `InvoiceStatus` | Current lifecycle status: `Pending`, `Paid`, `RefundRequested`, `Released`, `Refunded`, `Expired`, or `Cancelled`. |
+| `amount_usdc` | `i128` | The merchant's net amount in USDC base units (7 decimals). |
+| `gross_usdc` | `i128` | The gross amount the payer owes, including any fees. |
+| `paid_usdc` | `i128` | Amount collected so far: `0` until `mark_paid`, then `gross_usdc`. |
+| `remaining_usdc` | `i128` | Amount the payer still owes: `gross_usdc` while `Pending`, otherwise `0`. |
+| `expires_at` | `u64` | Ledger timestamp (seconds) after which a `Pending` invoice can no longer be paid. |
+| `payer` | `Option<Address>` | The address that paid the invoice, set by `mark_paid`; `None` while `Pending`, `Expired`, or `Cancelled`. |
+| `refund_requested_at` | `Option<u64>` | Ledger timestamp of the payer's `request_refund` call; `Some` only while `RefundRequested` (and preserved through `Refunded`). |
+| `refunded_at` | `Option<u64>` | Ledger timestamp of the admin's `approve_refund` call; `Some` only once `Refunded`. |
+| `released_at` | `Option<u64>` | Ledger timestamp of the admin's `release_escrow` call; `Some` only once `Released`. |
 
 `remaining_usdc` is the gross amount the payer still owes:
 
@@ -50,6 +67,116 @@ there is no intermediate partially-paid state: the figure drops from the full
 `gross_usdc` to `0` when `mark_paid` fires. Once per-invoice collected-amount
 accounting lands, this field reports the shortfall with no change to the rest of
 the summary.
+
+### Example summaries
+
+All examples use an invoice with `amount_usdc = 10_000_000` (10 USDC) and
+`gross_usdc = 10_500_000` (10.5 USDC).
+
+**Pending** — created, not yet paid:
+
+```json
+{
+  "id": 0,
+  "status": "Pending",
+  "amount_usdc": 10000000,
+  "gross_usdc": 10500000,
+  "paid_usdc": 0,
+  "remaining_usdc": 10500000,
+  "expires_at": 1735689600,
+  "payer": null,
+  "refund_requested_at": null,
+  "refunded_at": null,
+  "released_at": null
+}
+```
+
+**Paid** — `mark_paid` has fired; funds are held in escrow:
+
+```json
+{
+  "id": 0,
+  "status": "Paid",
+  "amount_usdc": 10000000,
+  "gross_usdc": 10500000,
+  "paid_usdc": 10500000,
+  "remaining_usdc": 0,
+  "expires_at": 1735689600,
+  "payer": "GPAYER...",
+  "refund_requested_at": null,
+  "refunded_at": null,
+  "released_at": null
+}
+```
+
+**RefundRequested** — the payer called `request_refund`; the admin has not yet
+approved or rejected it:
+
+```json
+{
+  "id": 0,
+  "status": "RefundRequested",
+  "amount_usdc": 10000000,
+  "gross_usdc": 10500000,
+  "paid_usdc": 10500000,
+  "remaining_usdc": 0,
+  "expires_at": 1735689600,
+  "payer": "GPAYER...",
+  "refund_requested_at": 1735690000,
+  "refunded_at": null,
+  "released_at": null
+}
+```
+
+**Released** — the admin called `release_escrow`; funds went to the merchant:
+
+```json
+{
+  "id": 0,
+  "status": "Released",
+  "amount_usdc": 10000000,
+  "gross_usdc": 10500000,
+  "paid_usdc": 10500000,
+  "remaining_usdc": 0,
+  "expires_at": 1735689600,
+  "payer": "GPAYER...",
+  "refund_requested_at": null,
+  "refunded_at": null,
+  "released_at": 1735695000
+}
+```
+
+**Refunded** — the admin approved the refund; funds went back to the payer:
+
+```json
+{
+  "id": 0,
+  "status": "Refunded",
+  "amount_usdc": 10000000,
+  "gross_usdc": 10500000,
+  "paid_usdc": 10500000,
+  "remaining_usdc": 0,
+  "expires_at": 1735689600,
+  "payer": "GPAYER...",
+  "refund_requested_at": 1735690000,
+  "refunded_at": 1735692000,
+  "released_at": null
+}
+```
+
+### get_invoice_summary
+
+```sh
+stellar contract invoke \
+  --id $INVOICE_CONTRACT \
+  --network $NETWORK \
+  -- get_invoice_summary \
+  --id 0
+```
+
+Returns the `InvoiceSummary` for invoice `0`, or `NotFound` if no such invoice
+exists.
+=======
 
 ## Payer index
 
