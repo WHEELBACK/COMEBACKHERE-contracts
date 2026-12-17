@@ -25,6 +25,10 @@ impl InvoiceContract {
         require_not_paused(&env)?;
 
         // Validate all params before touching storage (atomicity).
+        // Nonce uniqueness is enforced per merchant: a non-zero nonce must not
+        // already be consumed (prior create_invoice / batch_create_invoice call)
+        // and must not repeat within this batch. The same nonce for a different
+        // merchant is allowed since the key is scoped by merchant address.
         let mut batch_nonces: Vec<u64> = Vec::new(&env);
         for p in params.iter() {
             require_positive_amount(p.amount_usdc, p.gross_usdc)?;

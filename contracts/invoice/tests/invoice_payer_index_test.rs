@@ -283,3 +283,58 @@ fn index_growth_is_capped_without_blocking_payments() {
     }
     assert_eq!(seen, MAX_PAYER_INDEX_ENTRIES);
 }
+
+#[test]
+fn payer_invoice_count_is_zero_for_an_unknown_payer() {
+    let f = setup();
+    let stranger = Address::generate(&f.env);
+    create_and_pay(&f, &Address::generate(&f.env));
+
+    assert_eq!(f.client.get_payer_invoice_count(&stranger), 0);
+}
+
+#[test]
+fn payer_invoice_count_increments_with_each_payment() {
+    let f = setup();
+    let payer = Address::generate(&f.env);
+
+    assert_eq!(f.client.get_payer_invoice_count(&payer), 0);
+
+    create_and_pay(&f, &payer);
+    assert_eq!(f.client.get_payer_invoice_count(&payer), 1);
+
+    create_and_pay(&f, &payer);
+    assert_eq!(f.client.get_payer_invoice_count(&payer), 2);
+
+    // Another payer's payments must not affect this payer's count.
+    let other = Address::generate(&f.env);
+    create_and_pay(&f, &other);
+    assert_eq!(f.client.get_payer_invoice_count(&payer), 2);
+    assert_eq!(f.client.get_payer_invoice_count(&other), 1);
+}
+
+#[test]
+fn payer_invoice_count_stops_growing_at_the_index_cap() {
+    let f = setup();
+    let payer = Address::generate(&f.env);
+
+    for _ in 0..MAX_PAYER_INDEX_ENTRIES {
+        create_and_pay(&f, &payer);
+    }
+    assert_eq!(
+        f.client.get_payer_invoice_count(&payer),
+        MAX_PAYER_INDEX_ENTRIES
+    );
+
+    // Payments beyond the cap still succeed but are not counted.
+    let overflow_id = create_and_pay(&f, &payer);
+    assert_eq!(
+        f.client.get_invoice_status(&overflow_id),
+        InvoiceStatus::Paid,
+        "the payment beyond the cap must still succeed"
+    );
+    assert_eq!(
+        f.client.get_payer_invoice_count(&payer),
+        MAX_PAYER_INDEX_ENTRIES
+    );
+}

@@ -50,7 +50,7 @@
     "sweep_expired",
     "transfer_admin",
     "unpause",
-    "upgrade"
+    "refresh_ttl"
   ],
   "events": [
     "address_allow_expired",

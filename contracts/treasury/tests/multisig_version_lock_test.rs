@@ -424,3 +424,96 @@ fn signer_change_proposal_struct_shape_is_unchanged() {
     assert!(executable_at > proposed_at);
     assert_signer_change_status_exhaustive(status);
 }
+
+// Storage keys are part of the review lock: no wildcard permits silent additions.
+#[allow(dead_code)]
+fn assert_data_key_shape(key: multisig::DataKey) {
+    match key {
+        multisig::DataKey::Admin => (),
+        multisig::DataKey::Threshold => (),
+        multisig::DataKey::SettlementCount => (),
+        multisig::DataKey::Settlement(_) => (),
+        multisig::DataKey::Signer(_) => (),
+        multisig::DataKey::Paused => (),
+        multisig::DataKey::DisputeCount => (),
+        multisig::DataKey::Dispute(_) => (),
+        multisig::DataKey::Balance(_, _) => (),
+        multisig::DataKey::TokenAllowlist => (),
+        multisig::DataKey::RotationCount => (),
+        multisig::DataKey::SignerRotation(_) => (),
+        multisig::DataKey::MerchantPayoutAddress(_) => (),
+        multisig::DataKey::SignerList => (),
+        multisig::DataKey::WithdrawalAllowlist => (),
+        multisig::DataKey::LastRotationProposal(_) => (),
+        multisig::DataKey::PartialApprovedTotal(_) => (),
+        multisig::DataKey::MerchantSettlements(_) => (),
+        multisig::DataKey::WithdrawalLimitPerWindow => (),
+        multisig::DataKey::WithdrawalWindowSecs => (),
+        multisig::DataKey::WithdrawalWindowStart(_) => (),
+        multisig::DataKey::WithdrawnInWindow(_) => (),
+        multisig::DataKey::SignerChangeCount => (),
+        multisig::DataKey::SignerChange(_) => (),
+        multisig::DataKey::PartialExecutedTotal(_) => (),
+        multisig::DataKey::PayoutAddressHistory(_) => (),
+        multisig::DataKey::HoldExpiry(_) => (),
+        multisig::DataKey::PendingAdmin => (),
+        multisig::DataKey::TokenTotal(_) => (),
+        multisig::DataKey::DepositRef(_) => (),
+        multisig::DataKey::SignerLastActive(_) => (),
+        multisig::DataKey::PendingSettlementIndex => (),
+        multisig::DataKey::ComplianceId => (),
+        multisig::DataKey::SettlementExpirySecs => (),
+        multisig::DataKey::SignerLabel(_) => (),
+        multisig::DataKey::SettlementDisputes(_) => (),
+        multisig::DataKey::TimelockDelaySecs => (),
+        multisig::DataKey::Role(_) => (),
+    }
+}
+#[test]
+fn data_key_declaration_order_is_reviewed() {
+    let source = include_str!("../../../crates/multisig/src/lib.rs");
+    let body = source.split("pub enum DataKey {").nth(1).unwrap().split("\n}").next().unwrap();
+    let names: std::vec::Vec<&str> = body.lines().map(str::trim)
+        .filter(|line| !line.starts_with("//") && line.ends_with(','))
+        .map(|line| line.split(|c: char| c == '(' || c == ',').next().unwrap()).collect();
+    assert_eq!(names, [
+        "Admin",
+        "Threshold",
+        "SettlementCount",
+        "Settlement",
+        "Signer",
+        "Paused",
+        "DisputeCount",
+        "Dispute",
+        "Balance",
+        "TokenAllowlist",
+        "RotationCount",
+        "SignerRotation",
+        "MerchantPayoutAddress",
+        "SignerList",
+        "WithdrawalAllowlist",
+        "LastRotationProposal",
+        "PartialApprovedTotal",
+        "MerchantSettlements",
+        "WithdrawalLimitPerWindow",
+        "WithdrawalWindowSecs",
+        "WithdrawalWindowStart",
+        "WithdrawnInWindow",
+        "SignerChangeCount",
+        "SignerChange",
+        "PartialExecutedTotal",
+        "PayoutAddressHistory",
+        "HoldExpiry",
+        "PendingAdmin",
+        "TokenTotal",
+        "DepositRef",
+        "SignerLastActive",
+        "PendingSettlementIndex",
+        "ComplianceId",
+        "SettlementExpirySecs",
+        "SignerLabel",
+        "SettlementDisputes",
+        "TimelockDelaySecs",
+        "Role",
+    ]);
+}
