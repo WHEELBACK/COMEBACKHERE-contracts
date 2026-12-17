@@ -16,6 +16,7 @@ The Invoice contract manages the lifecycle of merchant invoices, from creation t
 | `get_invoice`        | None          | `id: u64`                                                                                                                                                        | `Result<Invoice, InvoiceError>`       | `NotFound`                                                                                                |
 | `get_invoice_status` | None          | `id: u64`                                                                                                                                                        | `Result<InvoiceStatus, InvoiceError>` | `NotFound`                                                                                                |
 | `get_invoice_summary` | None         | `id: u64`                                                                                                                                                        | `Result<InvoiceSummary, InvoiceError>`  | `NotFound`                                                                                                |
+| `get_invoice_age_seconds` | None      | `id: u64`                                                                                                                                                        | `Result<u64, InvoiceError>`             | `NotFound`                                                                                                |
 | `get_invoices_by_merchant` | None     | `merchant: Address, start: u32, limit: u32`                                                                                                                     | `Vec<u64>`                              | None                                                                                                     |
 | `get_merchant_pending_count` | None   | `merchant: Address`                                                                                                                                              | `u32`                                   | None (scans the merchant index; O(n) in the merchant's indexed invoices)                                  |
 | `get_invoices_by_payer` | None        | `payer: Address, start: u32, limit: u32`                                                                                                                        | `Vec<u64>`                              | None                                                                                                     |
@@ -178,7 +179,6 @@ stellar contract invoke \
 
 Returns the `InvoiceSummary` for invoice `0`, or `NotFound` if no such invoice
 exists.
-=======
 
 ## Payer index
 

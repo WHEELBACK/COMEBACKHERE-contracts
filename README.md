@@ -51,7 +51,7 @@ crates/
 
 | Contract / Crate    | Purpose                                                                                      |
 | ------------------- | -------------------------------------------------------------------------------------------- |
-| `invoice`           | Manages invoice creation, escrow state, and payment confirmation                             |
+| `invoice`           | Manages invoice creation, escrow state, and payment confirmation; read entrypoints include `get_invoice_age_seconds`, `get_payer_invoice_count`, and `get_refund_requested_ids_page` |
 | `treasury`          | Handles secure multi-signature settlement approvals (2-of-3)                                 |
 | `compliance`        | Maintains protocol allowlists, blocklists, and Merkle-root bulk imports                      |
 | `settlement-workflow` | Gates `execute_settlement` behind compliance checks; orchestrates emergency pause/resume   |

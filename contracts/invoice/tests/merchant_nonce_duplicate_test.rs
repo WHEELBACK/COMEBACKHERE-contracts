@@ -7,8 +7,11 @@
 // at the property that broke rather than surfacing as a side-effect of a
 // broader scenario (such as the cancellation-specific edge case in #58).
 
-use invoice::{InvoiceContract, InvoiceContractClient, InvoiceError, MaybeAddress, MaybeBytes};
-use soroban_sdk::{testutils::Address as _, Address, Env};
+use invoice::{
+    BatchInvoiceItem, InvoiceContract, InvoiceContractClient, InvoiceError, MaybeAddress,
+    MaybeBytes,
+};
+use soroban_sdk::{testutils::Address as _, vec, Address, Env};
 
 extern crate std;
 
@@ -169,4 +172,116 @@ fn test_nonce_rejected_after_invoice_is_paid() {
 
     let err = expect_err(&client, &merchant, 55);
     assert_eq!(err, InvoiceError::DuplicateNonce);
+}
+
+// --- Batch creation --------------------------------------------------------
+
+fn batch_item(
+    env: &Env,
+    merchant: &Address,
+    nonce: u64,
+) -> BatchInvoiceItem {
+    BatchInvoiceItem {
+        merchant: merchant.clone(),
+        amount: USDC,
+        currency: USDC,
+        due_date: 3600,
+        memo: MaybeBytes::None,
+        metadata: MaybeBytes::None,
+        nonce,
+        payer: MaybeAddress::None,
+    }
+}
+
+/// A batch containing two items with the same (merchant, nonce) pair must be
+/// rejected with DuplicateNonce.
+///
+/// Observed rollback behaviour: the batch is validated and applied atomically
+/// within a single contract invocation. When the duplicate is detected the
+/// whole invocation traps/returns an error, so no state written earlier in the
+/// batch survives — the invoice count is unchanged and no nonce entries are
+/// persisted for the earlier items. A subsequent single create_invoice using
+/// the earlier item's nonce therefore still succeeds.
+#[test]
+fn test_batch_duplicate_nonce_within_same_batch_rejected() {
+    let (env, _admin, client) = setup();
+    let merchant = Address::generate(&env);
+
+    let items = vec![
+        &env,
+        batch_item(&env, &merchant, 11),
+        batch_item(&env, &merchant, 11),
+    ];
+
+    let err = client
+        .try_batch_create_invoice(&merchant, &items)
+        .unwrap_err()
+        .unwrap();
+    assert_eq!(err, InvoiceError::DuplicateNonce);
+
+    // Rollback: nothing from the batch was committed.
+    assert_eq!(client.get_invoice_count(), 0);
+
+    // The nonce from the first (rolled-back) item is still free to use.
+    let id = create(&client, &merchant, 11);
+    assert_eq!(client.get_invoice(&id).merchant_nonce, 11);
+    assert_eq!(client.get_invoice_count(), 1);
+}
+
+/// A nonce consumed by an earlier batch call cannot be reused in a later
+/// batch call from the same merchant.
+#[test]
+fn test_batch_duplicate_nonce_across_separate_batch_calls_rejected() {
+    let (env, _admin, client) = setup();
+    let merchant = Address::generate(&env);
+
+    let first = vec![&env, batch_item(&env, &merchant, 21)];
+    let ids = client.batch_create_invoice(&merchant, &first);
+    assert_eq!(ids.len(), 1);
+    assert_eq!(client.get_invoice_count(), 1);
+
+    let second = vec![
+        &env,
+        batch_item(&env, &merchant, 22),
+        batch_item(&env, &merchant, 21),
+    ];
+    let err = client
+        .try_batch_create_invoice(&merchant, &second)
+        .unwrap_err()
+        .unwrap();
+    assert_eq!(err, InvoiceError::DuplicateNonce);
+
+    // Rollback: the fresh nonce 22 in the rejected batch was not committed.
+    assert_eq!(client.get_invoice_count(), 1);
+    let id = create(&client, &merchant, 22);
+    assert_eq!(client.get_invoice(&id).merchant_nonce, 22);
+    assert_eq!(client.get_invoice_count(), 2);
+}
+
+/// Nonce uniqueness is scoped per merchant: two different merchants may use
+/// the same nonce value in their respective batches.
+#[test]
+fn test_batch_same_nonce_different_merchants_allowed() {
+    let (env, _admin, client) = setup();
+    let merchant_a = Address::generate(&env);
+    let merchant_b = Address::generate(&env);
+
+    let items_a = vec![&env, batch_item(&env, &merchant_a, 33)];
+    let items_b = vec![&env, batch_item(&env, &merchant_b, 33)];
+
+    let ids_a = client.batch_create_invoice(&merchant_a, &items_a);
+    let ids_b = client.batch_create_invoice(&merchant_b, &items_b);
+
+    assert_eq!(ids_a.len(), 1);
+    assert_eq!(ids_b.len(), 1);
+    assert_ne!(ids_a.get(0).unwrap(), ids_b.get(0).unwrap());
+    assert_eq!(client.get_invoice_count(), 2);
+    assert_eq!(
+        client.get_invoice(&ids_a.get(0).unwrap()).merchant,
+        merchant_a
+    );
+    assert_eq!(
+        client.get_invoice(&ids_b.get(0).unwrap()).merchant,
+        merchant_b
+    );
 }

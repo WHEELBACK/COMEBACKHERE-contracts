@@ -807,6 +807,7 @@ fn test_abi_snapshot_matches_contract() {
         "get_admin",
         "get_grace_window",
         "get_invoice",
+        "get_invoice_age_seconds",
         "get_invoice_count",
         "get_invoices_by_merchant",
         "get_invoices_by_payer",
@@ -1436,4 +1437,204 @@ fn test_same_nonce_different_merchants_accepted() {
         &7,
         &MaybeAddress::None,
     );
+}
+
+// --- #1161: get_invoice_age_seconds convenience read ---
+
+#[test]
+fn test_get_invoice_age_seconds_unknown_id_returns_not_found() {
+    let (_env, _admin, client) = setup();
+    let err = client
+        .try_get_invoice_age_seconds(&999)
+        .unwrap_err()
+        .unwrap();
+    assert_eq!(err, InvoiceError::NotFound);
+}
+
+#[test]
+fn test_get_invoice_age_seconds_pending_boundaries() {
+    let (env, _admin, client) = setup();
+    let merchant = Address::generate(&env);
+    let id = client.create_invoice(
+        &merchant,
+        &10_000_000,
+        &10_250_000,
+        &10,
+        &MaybeBytes::None,
+        &MaybeBytes::None,
+        &0,
+        &MaybeAddress::None,
+    );
+    let expires_at = client.get_invoice(&id).expires_at;
+
+    // One second before expiry: still within the valid window.
+    env.ledger().with_mut(|l| l.timestamp = expires_at - 1);
+    assert_eq!(client.get_invoice_age_seconds(&id), 1);
+    assert_eq!(client.get_invoice(&id).status, InvoiceStatus::Pending);
+
+    // Exactly at expiry: validate_not_expired treats this as expired.
+    env.ledger().with_mut(|l| l.timestamp = expires_at);
+    assert_eq!(client.get_invoice_age_seconds(&id), 0);
+
+    // One second after expiry: clamped to zero, never negative.
+    env.ledger().with_mut(|l| l.timestamp = expires_at + 1);
+    assert_eq!(client.get_invoice_age_seconds(&id), 0);
+}
+
+#[test]
+fn test_get_invoice_age_seconds_paid_status() {
+    let (env, admin, client) = setup();
+    let merchant = Address::generate(&env);
+    let payer = Address::generate(&env);
+    let id = client.create_invoice(
+        &merchant,
+        &10_000_000,
+        &10_250_000,
+        &10,
+        &MaybeBytes::None,
+        &MaybeBytes::None,
+        &0,
+        &MaybeAddress::None,
+    );
+    let expires_at = client.get_invoice(&id).expires_at;
+    env.ledger().with_mut(|l| l.timestamp = expires_at - 4);
+    client.mark_paid(&admin, &id, &payer, &MaybeBytes::None, &MaybeAddress::None);
+    assert_eq!(client.get_invoice(&id).status, InvoiceStatus::Paid);
+    assert_eq!(client.get_invoice_age_seconds(&id), 4);
+
+    env.ledger().with_mut(|l| l.timestamp = expires_at + 1);
+    assert_eq!(client.get_invoice_age_seconds(&id), 0);
+}
+
+#[test]
+fn test_get_invoice_age_seconds_cancelled_status() {
+    let (env, _admin, client) = setup();
+    let merchant = Address::generate(&env);
+    let id = client.create_invoice(
+        &merchant,
+        &10_000_000,
+        &10_250_000,
+        &10,
+        &MaybeBytes::None,
+        &MaybeBytes::None,
+        &0,
+        &MaybeAddress::None,
+    );
+    let expires_at = client.get_invoice(&id).expires_at;
+    client.cancel_invoice(&merchant, &id);
+    assert_eq!(client.get_invoice(&id).status, InvoiceStatus::Cancelled);
+
+    env.ledger().with_mut(|l| l.timestamp = expires_at - 3);
+    assert_eq!(client.get_invoice_age_seconds(&id), 3);
+
+    env.ledger().with_mut(|l| l.timestamp = expires_at);
+    assert_eq!(client.get_invoice_age_seconds(&id), 0);
+
+    env.ledger().with_mut(|l| l.timestamp = expires_at + 5);
+    assert_eq!(client.get_invoice_age_seconds(&id), 0);
+}
+
+#[test]
+fn test_get_invoice_age_seconds_expired_status() {
+    let (env, admin, client) = setup();
+    let merchant = Address::generate(&env);
+    let id = client.create_invoice(
+        &merchant,
+        &10_000_000,
+        &10_250_000,
+        &10,
+        &MaybeBytes::None,
+        &MaybeBytes::None,
+        &0,
+        &MaybeAddress::None,
+    );
+    let expires_at = client.get_invoice(&id).expires_at;
+    env.ledger().with_mut(|l| l.timestamp = expires_at + 1);
+    let ids = soroban_sdk::vec![&env, id];
+    assert_eq!(client.batch_expire(&admin, &ids), 1);
+    assert_eq!(client.get_invoice(&id).status, InvoiceStatus::Expired);
+    assert_eq!(client.get_invoice_age_seconds(&id), 0);
+}
+
+#[test]
+fn test_get_invoice_age_seconds_released_status() {
+    let (env, admin, client) = setup();
+    let merchant = Address::generate(&env);
+    let payer = Address::generate(&env);
+    let id = client.create_invoice(
+        &merchant,
+        &10_000_000,
+        &10_250_000,
+        &10,
+        &MaybeBytes::None,
+        &MaybeBytes::None,
+        &0,
+        &MaybeAddress::None,
+    );
+    let expires_at = client.get_invoice(&id).expires_at;
+    env.ledger().with_mut(|l| l.timestamp = expires_at - 6);
+    client.mark_paid(&admin, &id, &payer, &MaybeBytes::None, &MaybeAddress::None);
+    client.release_escrow(&admin, &id);
+    assert_eq!(client.get_invoice(&id).status, InvoiceStatus::Released);
+    assert_eq!(client.get_invoice_age_seconds(&id), 6);
+
+    env.ledger().with_mut(|l| l.timestamp = expires_at + 2);
+    assert_eq!(client.get_invoice_age_seconds(&id), 0);
+}
+
+#[test]
+fn test_get_invoice_age_seconds_refund_requested_status() {
+    let (env, admin, client) = setup();
+    let merchant = Address::generate(&env);
+    let payer = Address::generate(&env);
+    let id = client.create_invoice(
+        &merchant,
+        &10_000_000,
+        &10_250_000,
+        &10,
+        &MaybeBytes::None,
+        &MaybeBytes::None,
+        &0,
+        &MaybeAddress::None,
+    );
+    let expires_at = client.get_invoice(&id).expires_at;
+    env.ledger().with_mut(|l| l.timestamp = expires_at - 5);
+    client.mark_paid(&admin, &id, &payer, &MaybeBytes::None, &MaybeAddress::None);
+    client.request_refund(&payer, &id, &MaybeBytes::None);
+    assert_eq!(
+        client.get_invoice(&id).status,
+        InvoiceStatus::RefundRequested
+    );
+    assert_eq!(client.get_invoice_age_seconds(&id), 5);
+
+    env.ledger().with_mut(|l| l.timestamp = expires_at + 1);
+    assert_eq!(client.get_invoice_age_seconds(&id), 0);
+}
+
+#[test]
+fn test_get_invoice_age_seconds_refunded_status() {
+    let (env, admin, client) = setup();
+    let merchant = Address::generate(&env);
+    let payer = Address::generate(&env);
+    let id = client.create_invoice(
+        &merchant,
+        &10_000_000,
+        &10_250_000,
+        &10,
+        &MaybeBytes::None,
+        &MaybeBytes::None,
+        &0,
+        &MaybeAddress::None,
+    );
+    let expires_at = client.get_invoice(&id).expires_at;
+    env.ledger().with_mut(|l| l.timestamp = expires_at - 7);
+    client.mark_paid(&admin, &id, &payer, &MaybeBytes::None, &MaybeAddress::None);
+    client.request_refund(&payer, &id, &MaybeBytes::None);
+    client.approve_refund(&admin, &id);
+    client.process_refund(&admin, &id);
+    assert_eq!(client.get_invoice(&id).status, InvoiceStatus::Refunded);
+    assert_eq!(client.get_invoice_age_seconds(&id), 7);
+
+    env.ledger().with_mut(|l| l.timestamp = expires_at);
+    assert_eq!(client.get_invoice_age_seconds(&id), 0);
 }
