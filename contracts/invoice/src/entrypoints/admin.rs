@@ -12,6 +12,10 @@ use crate::{
 };
 use soroban_sdk::{contractimpl, Address, Env};
 
+/// Maximum duration (in seconds) by which an invoice expiry may be extended:
+/// five years (5 * 365 * 86_400 = 157_680_000 seconds).
+pub const MAX_EXPIRY_SECONDS: u64 = 5 * 365 * 86_400;
+
 #[contractimpl]
 impl InvoiceContract {
     pub fn initialize(env: Env, admin: Address) -> Result<(), InvoiceError> {
@@ -251,6 +255,9 @@ impl InvoiceContract {
     }
 
     /// Extend the expiry of a pending invoice.
+    ///
+    /// `additional_seconds` must not exceed [`MAX_EXPIRY_SECONDS`] (five years);
+    /// larger values are rejected with `InvoiceError::ExpiryOverflow`.
     pub fn extend_expiry(
         env: Env,
         admin: Address,
@@ -266,6 +273,11 @@ impl InvoiceContract {
             .ok_or(InvoiceError::NotFound)?;
         if invoice.status != InvoiceStatus::Pending {
             return Err(InvoiceError::NotPending);
+        }
+
+        // #1157: cap the extension duration at five years.
+        if additional_seconds > MAX_EXPIRY_SECONDS {
+            return Err(InvoiceError::ExpiryOverflow);
         }
 
         let old_expires_at = invoice.expires_at;

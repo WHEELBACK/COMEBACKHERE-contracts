@@ -25,6 +25,8 @@ The Invoice contract manages the lifecycle of merchant invoices, from creation t
 | `reject_refund`      | `admin`       | `admin: Address, id: u64`                                                                                                                                        | `Result<(), InvoiceError>`            | `Unauthorized`, `ContractPaused`, `NotFound`, `NotRefundRequested`                                        |
 | `pause`              | `admin`       | `admin: Address`                                                                                                                                                 | `Result<(), InvoiceError>`            | `Unauthorized`                                                                                            |
 | `unpause`            | `admin`       | `admin: Address`                                                                                                                                                 | `Result<(), InvoiceError>`            | `Unauthorized`                                                                                            |
+| `extend_expiry`      | `merchant`    | `merchant: Address, id: u64, additional_seconds: u64`                                                                                                            | `Result<u64, InvoiceError>`           | `Unauthorized`, `ContractPaused`, `NotFound`, `NotPending`, `ZeroDuration`, `ExpiryOverflow`              |
+| `get_invoice_template_page` | None   | `merchant: Address, start: u32, limit: u32`                                                                                                                      | `Vec<InvoiceTemplate>`                | None                                                                                                      |
 
 ## Invoice summaries and outstanding balances
 
@@ -89,10 +91,12 @@ immediate. Intervals are `Daily` (24 hours), `Weekly` (7 days), and `Monthly`
 (a fixed 30 days, without calendar-month arithmetic).
 
 The merchant or contract admin can disable or re-enable a template with
-`set_template_active`. Disabling preserves `next_run_at`; inactive templates
-are skipped by scheduled generation. A merchant can also call
-`generate_from_template` to create an invoice immediately from an active
-template. This on-demand call does not advance its recurrence schedule.
+`set_template_active`. Each call emits a `template_activated` event whose data
+is the new `active` flag (`true` on reactivation, `false` on deactivation).
+Disabling preserves `next_run_at`; inactive templates are skipped by scheduled
+generation. A merchant can also call `generate_from_template` to create an
+invoice immediately from an active template. This on-demand call does not
+advance its recurrence schedule.
 
 Scheduled generation is permissionless: a keeper calls `generate_due_invoices`
 with template IDs. It creates one invoice for each active, due template and
@@ -101,6 +105,24 @@ does not create one invoice for every missed period. Unknown, inactive, and
 not-yet-due IDs are skipped. One call accepts at most 20 IDs, and generation is
 blocked while the invoice contract is paused. Use `get_invoice_template` or
 `list_templates_by_merchant` to inspect templates and their `next_run_at`.
+
+Merchants with many templates can page through them with
+`get_invoice_template_page(merchant, start, limit)`. `start` is a zero-based
+offset and `limit` is clamped to `TEMPLATE_PAGE_LIMIT` (100) rather than
+rejected. A `start` past the end of the merchant's templates returns an empty
+vector. `list_templates_by_merchant` is kept for compatibility and returns the
+full vector.
+
+## Extending invoice expiry
+
+`extend_expiry(merchant, id, additional_seconds)` extends a pending invoice's
+`expires_at` by `additional_seconds`. The merchant must authorize the call, the
+contract must not be paused, and the invoice must exist and still be `Pending`.
+`additional_seconds` must be non-zero (`ZeroDuration`) and the resulting
+`expires_at` must not exceed `MAX_EXPIRY_SECONDS` (five years) from the current
+ledger time; durations that would exceed the cap or overflow `u64` are rejected
+with `ExpiryOverflow`. Terminal-status invoices (`Paid`, `Released`, `Expired`,
+`Cancelled`, `Refunded`) cannot be extended and return `NotPending`.
 
 ## Reconstructing status history
 
@@ -251,3 +273,15 @@ stellar contract invoke \
 The `fuzz/amount_precision` cargo-fuzz target exercises arbitrary invoice amounts,
 precision values, expiry durations, and nonces. Run a bounded CI-friendly check
 with `cargo +nightly fuzz run amount_precision --fuzz-dir contracts/invoice/fuzz -- -runs=10000`.
+
+## Template generation fuzzing
+
+The `fuzz/template_generation` cargo-fuzz target drives `create_template` and
+`generate_due_invoices` with arbitrary intervals, timestamps, and template ID
+lists (including zero and huge intervals and duplicate IDs) and asserts that no
+input panics and that generated output stays bounded. A seed corpus lives under
+`contracts/invoice/fuzz/corpus/template_generation/`. Run a bounded check with:
+
+```sh
+cargo +nightly fuzz run template_generation --fuzz-dir contracts/invoice/fuzz -- -runs=10000
+```
