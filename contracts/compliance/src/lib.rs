@@ -279,6 +279,18 @@ impl ComplianceContract {
     ///
     /// # Events
     /// None emitted on initialization.
+    /// Refresh existing address records without changing status or expiry timestamps.
+    /// Uses PERSISTENT_TTL_THRESHOLD (1,000) / PERSISTENT_TTL_EXTEND_TO (10,000).
+    pub fn refresh_ttl(env: Env, admin: Address, address: Address) -> Result<(), ComplianceError> {
+        Self::require_admin(&env, &admin)?;
+        for key in [DataKey::Allowed(address.clone()), DataKey::Blocked(address.clone()),
+            DataKey::AllowedUntil(address.clone()), DataKey::BlockedUntil(address.clone()),
+            DataKey::BlockReason(address)] {
+            if env.storage().persistent().has(&key) { Self::bump_persistent_ttl(&env, &key); }
+        }
+        Ok(())
+    }
+
     pub fn initialize(env: Env, admin: Address) -> Result<(), ComplianceError> {
         if env.storage().instance().has(&DataKey::Admin) {
             return Err(ComplianceError::AlreadyInitialized);
