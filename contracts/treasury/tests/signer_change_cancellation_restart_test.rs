@@ -1,4 +1,4 @@
-use soroban_sdk::{testutils::{Address as _, Ledger as _, Events as _}, Address, Env, Vec, Symbol, IntoVal};
+use soroban_sdk::{testutils::{Address as _, Ledger as _, Events as _}, Address, Env, Vec, Symbol, IntoVal, TryFromVal, Val};
 use treasury::{TreasuryContract, TreasuryContractClient, TreasuryError, SignerChangeKind, SignerChangeStatus};
 fn setup(env: &Env) -> (TreasuryContractClient<'_>, Address) {
     env.mock_all_auths();
@@ -17,9 +17,12 @@ fn cancellation_payload_and_restart() {
     let id = client.propose_signer_change(&admin, &kind);
     let cancelled = client.cancel_signer_change(&admin, &id);
     assert_eq!(cancelled.status, SignerChangeStatus::Cancelled);
-    let event = env.events().all().last().unwrap();
-    assert_eq!(event.1, (Symbol::new(&env, "signer_change_cancelled"), id).into_val(&env));
-    assert_eq!(event.2, cancelled.into_val(&env));
+    let snapshot = env.events().all();
+    let event = snapshot.events().last().unwrap();
+    let soroban_sdk::xdr::ContractEventBody::V0(v0) = &event.body;
+    assert_eq!(Symbol::try_from_val(&env, &v0.topics[0]).unwrap(), Symbol::new(&env, "signer_change_cancelled"));
+    assert_eq!(u64::try_from_val(&env, &Val::try_from_val(&env, &v0.topics[1]).unwrap()).unwrap(), id);
+    assert_eq!(Val::try_from_val(&env, &v0.data).unwrap(), cancelled.into_val(&env));
     assert_eq!(client.try_cancel_signer_change(&admin, &id), Err(Ok(TreasuryError::SignerChangeAlreadyFinalised)));
     assert_eq!(client.try_cancel_signer_change(&admin, &999), Err(Ok(TreasuryError::SignerChangeNotFound)));
     let next = client.propose_signer_change(&admin, &kind);
