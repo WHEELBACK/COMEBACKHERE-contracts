@@ -932,6 +932,7 @@ impl TreasuryContract {
     /// Returns a page of pending settlements: skips the first `start` entries and returns up to `limit`.
     /// (#572: iterates the pending index rather than the full settlement history.)
     pub fn get_pending_settlements_page(env: Env, start: u64, limit: u64) -> Vec<Settlement> {
+        let limit = limit.min(MAX_BATCH_SIZE as u64);
         let index: Vec<u64> = env
             .storage()
             .instance()

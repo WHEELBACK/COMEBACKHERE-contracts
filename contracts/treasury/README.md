@@ -435,3 +435,8 @@ Batch execution emits `batch_settlements_executed(requested, executed)` after it
 per-settlement events, including when all input IDs are skipped. Compare these
 counts to detect partial or empty success. Invalid batch-level preconditions or a
 failed token transfer still revert the transaction.
+
+`get_pending_settlements_page(start, limit)` returns at most 50 entries, in pending
+index order; zero limit or a past-end offset returns an empty page. This is offset
+pagination over live state: removals compact the index, so callers needing a full
+consistent scan must restart after mutations rather than reusing old offsets.
