@@ -854,6 +854,17 @@ impl ComplianceContract {
             .unwrap_or(1)
     }
 
+    /// Replace this contract's WASM after authenticating the stored administrator.
+    /// Storage is preserved; schema migration remains an explicit `migrate` call.
+    pub fn upgrade(env: Env, new_wasm_hash: BytesN<32>) -> Result<(), ComplianceError> {
+        let admin = Self::get_admin(env.clone()).ok_or(ComplianceError::Unauthorized)?;
+        Self::require_admin(&env, &admin)?;
+        env.deployer().update_current_contract_wasm(new_wasm_hash);
+        env.events()
+            .publish((Symbol::new(&env, "compliance_upgraded"),), admin);
+        Ok(())
+    }
+
     /// Admin-only storage migration to [`CURRENT_SCHEMA_VERSION`] (#610).
     ///
     /// Idempotent: calling it when storage is already at the current version is a

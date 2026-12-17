@@ -385,3 +385,13 @@ stop reading at that count.
    blocklist root with `set_blocklist_root`.
 5. **Unpause** with `unpause --admin $ADMIN` once resolved; `get_pause_reason`
    then returns `None`.
+
+## Upgrades
+
+`upgrade(new_wasm_hash: BytesN<32>)` requires the stored administrator’s
+authorization and replaces the current contract WASM. It emits
+`("compliance_upgraded",)` with the administrator address as data. An
+uninitialized contract returns `Unauthorized`; operators cannot authorize an
+upgrade. Storage and the schema marker are preserved. After deploying compatible
+code, use the existing admin-authenticated `migrate(admin)` flow if that version
+requires migration; an upgrade does not run it automatically.

@@ -47,7 +47,8 @@
     "set_tier_limit",
     "sweep_expired",
     "transfer_admin",
-    "unpause"
+    "unpause",
+    "upgrade"
   ],
   "events": [
     "address_allow_expired",
@@ -63,6 +64,7 @@
     "blocklist_root_set",
     "compliance_paused",
     "compliance_unpaused",
+    "compliance_upgraded",
     "jurisdiction_set",
     "operator_added",
     "operator_removed",
