@@ -265,6 +265,7 @@ Source: `contracts/treasury/src/{lib,settlements,disputes,deposits,holds,signers
 | `update_threshold_deprecated` | `(Symbol,)` | `Address` (admin) | `update_threshold` (#570; deprecation-signal event emitted on every call so off-chain indexers can detect remaining callers of the deprecated direct path — see CONTRIBUTING.md "Deprecating an entrypoint") |
 | `treasury_paused` | `(Symbol,)` | `Address` (admin) | `pause` |
 | `treasury_unpaused` | `(Symbol,)` | `Address` (admin) | `unpause` |
+| `treasury_upgraded` | `(Symbol,)` | `Address` (admin) | `upgrade` |
 | `withdrawal_limit_set` | `(Symbol,)` | `(i128, u64)` — `(limit, window_secs)` | `set_withdrawal_limit` |
 | `settlement_proposed` | `(Symbol, id: u64)` | `Settlement` | `propose_settlement`, `propose_partial_settlement` |
 | `settlement_approved` | `(Symbol, settlement_id: u64)` | `Settlement` | `approve_settlement`, `batch_approve_settlements` (per settlement) |

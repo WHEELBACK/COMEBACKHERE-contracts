@@ -97,6 +97,7 @@ sequenceDiagram
 | DataKey | Storage | Type | Description |
 |---|---|---|---|
 | `Admin` | Instance | `Address` | Contract administrator |
+| `SchemaVersion` | Instance | `u32` | Storage/ABI schema generation, set in `initialize` and read via `get_schema_version` |
 | `Threshold` | Instance | `u32` | Minimum approval weight to execute a settlement |
 | `SettlementCount` | Instance | `u64` | Monotonic settlement ID counter |
 | `Signer(Address)` | Instance | `u32` | Signing weight per authorized signer |

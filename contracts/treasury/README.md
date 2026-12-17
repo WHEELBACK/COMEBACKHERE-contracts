@@ -188,6 +188,9 @@ sequenceDiagram
 | `get_merchant_payout_address` | None | `merchant: Address` | `Option<Address>` | None |
 | `hold_settlement` | `admin` | `admin: Address, settlement_id: u64, reason: SettlementHoldReason` | `()` | `Unauthorized`, `SettlementNotFound`, `AlreadyExecuted` |
 | `release_hold` | `admin` | `admin: Address, settlement_id: u64` | `()` | `Unauthorized`, `SettlementNotFound`, `NotOnHold` |
+| `bump_settlement_ttl` | `admin` | `admin: Address, settlement_id: u64` | `()` | `Unauthorized`, `SettlementNotFound` |
+| `upgrade` | `admin` | `admin: Address, new_wasm_hash: BytesN<32>` | `()` | `Unauthorized` |
+| `get_schema_version` | None | None | `u32` | None |
 
 ## `batch_approve_settlements` skip semantics
 
