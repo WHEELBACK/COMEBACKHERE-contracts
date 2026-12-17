@@ -16,8 +16,11 @@ The Invoice contract manages the lifecycle of merchant invoices, from creation t
 | `get_invoice`        | None          | `id: u64`                                                                                                                                                        | `Result<Invoice, InvoiceError>`       | `NotFound`                                                                                                |
 | `get_invoice_status` | None          | `id: u64`                                                                                                                                                        | `Result<InvoiceStatus, InvoiceError>` | `NotFound`                                                                                                |
 | `get_invoice_summary` | None         | `id: u64`                                                                                                                                                        | `Result<InvoiceSummary, InvoiceError>`  | `NotFound`                                                                                                |
+| `get_invoice_age_seconds` | None      | `id: u64`                                                                                                                                                        | `Result<u64, InvoiceError>`             | `NotFound`                                                                                                |
 | `get_invoices_by_merchant` | None     | `merchant: Address, start: u32, limit: u32`                                                                                                                     | `Vec<u64>`                              | None                                                                                                     |
 | `get_invoices_by_payer` | None        | `payer: Address, start: u32, limit: u32`                                                                                                                        | `Vec<u64>`                              | None                                                                                                     |
+| `get_payer_invoice_count` | None      | `payer: Address`                                                                                                                                                 | `u32`                                   | None                                                                                                      |
+| `get_refund_requested_ids_page` | None | `start: u32, limit: u32`                                                                                                                                         | `Vec<u64>`                              | None                                                                                                      |
 | `batch_get_invoice_status` | None    | `ids: Vec<u64>`                                                                                                                                                  | `Vec<Result<InvoiceStatus, InvoiceError>>` | Per-ID `NotFound`                                                                                     |
 | `cancel_invoice`     | `caller`      | `caller: Address, id: u64`                                                                                                                                       | `Result<(), InvoiceError>`            | `Unauthorized`, `ContractPaused`, `NotFound`, `NotPending`                                                |
 | `batch_expire`       | `admin`       | `admin: Address, ids: Vec<u64>`                                                                                                                                  | `Result<u32, InvoiceError>`           | `Unauthorized`                                                                                            |
@@ -48,6 +51,14 @@ there is no intermediate partially-paid state: the figure drops from the full
 accounting lands, this field reports the shortfall with no change to the rest of
 the summary.
 
+## Invoice age
+
+`get_invoice_age_seconds(id)` returns the elapsed seconds since the invoice's
+`expires_at` timestamp, using the same ledger-time semantics as
+`validate_not_expired`. Negative values (i.e. when the ledger time is before
+`expires_at`) are clamped to `0`, so the result is always a non-negative `u64`.
+The helper is a convenience read only and does not mutate invoice state.
+
 ## Payer index
 
 `mark_paid` records the paying address in a per-payer index, so a wallet can list
@@ -70,6 +81,20 @@ the `invoice_paid` event stream.
 
 Invoices that have not been paid yet have no designated payer and belong to no
 payer index; `get_invoices_by_payer` returns an empty page for them.
+
+`get_payer_invoice_count(payer)` exposes the `PayerIndexCount` for a payer so
+clients can show how many invoices that payer has paid. Unknown payers return
+`0`. Because the index is capped at `MAX_PAYER_INDEX_ENTRIES` (500), the count
+reflects indexed entries only and saturates at that cap; payments beyond the cap
+still succeed but are not counted.
+
+## Refund request index
+
+`request_refund` appends the invoice ID to an append-only `RefundRequestIndex`,
+and approving, rejecting, or processing the refund removes it. Operators can
+enumerate open refund requests without scanning all invoices via
+`get_refund_requested_ids_page(start, limit)`, where `start` is a zero-based
+offset and `limit` is clamped to `MAX_PAGE_LIMIT` (100).
 
 ## Merchant nonce lifecycle
 

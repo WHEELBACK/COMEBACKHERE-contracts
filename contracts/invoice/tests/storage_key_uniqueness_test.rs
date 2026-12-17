@@ -131,6 +131,10 @@ fn every_variant_serializes_uniquely() {
                 DataKey::RoleMember(InvoiceRole::PauseGuardian, addr_a.clone()),
             ),
         ),
+        (
+            "RefundRequestIndex",
+            xdr(&env, DataKey::RefundRequestIndex),
+        ),
     ]);
 }
 
@@ -165,5 +169,9 @@ fn unit_variants_are_distinct() {
         ("PendingIndex", xdr(&env, DataKey::PendingIndex)),
         ("CreationCooldown", xdr(&env, DataKey::CreationCooldown)),
         ("RefundWindow", xdr(&env, DataKey::RefundWindow)),
+        (
+            "RefundRequestIndex",
+            xdr(&env, DataKey::RefundRequestIndex),
+        ),
     ]);
 }

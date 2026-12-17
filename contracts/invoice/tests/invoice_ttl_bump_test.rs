@@ -93,6 +93,48 @@ fn request_refund_bumps_refund_timestamp() {
         ttl(&env, &contract_id, &DataKey::RefundRequestedAt(id)),
         INVOICE_TTL_EXTEND_TO
     );
+    assert_eq!(
+        ttl(&env, &contract_id, &DataKey::RefundRequestIndex),
+        INVOICE_TTL_EXTEND_TO
+    );
+}
+
+#[test]
+fn refund_request_index_ttl_is_bumped_across_transitions() {
+    let (env, admin, contract_id, client) = setup();
+    let merchant = Address::generate(&env);
+    let payer = Address::generate(&env);
+
+    // Approve transition.
+    let approved_id = create(&client, &merchant, 0);
+    client.mark_paid(&admin, &approved_id, &payer, &MaybeBytes::None, &MaybeAddress::None);
+    client.request_refund(&payer, &approved_id);
+    client.approve_refund(&admin, &approved_id);
+    assert_eq!(
+        ttl(&env, &contract_id, &DataKey::RefundRequestIndex),
+        INVOICE_TTL_EXTEND_TO
+    );
+
+    // Reject transition.
+    let rejected_id = create(&client, &merchant, 1);
+    client.mark_paid(&admin, &rejected_id, &payer, &MaybeBytes::None, &MaybeAddress::None);
+    client.request_refund(&payer, &rejected_id);
+    client.reject_refund(&admin, &rejected_id);
+    assert_eq!(
+        ttl(&env, &contract_id, &DataKey::RefundRequestIndex),
+        INVOICE_TTL_EXTEND_TO
+    );
+
+    // Process transition.
+    let processed_id = create(&client, &merchant, 2);
+    client.mark_paid(&admin, &processed_id, &payer, &MaybeBytes::None, &MaybeAddress::None);
+    client.request_refund(&payer, &processed_id);
+    client.approve_refund(&admin, &processed_id);
+    client.process_refund(&admin, &processed_id);
+    assert_eq!(
+        ttl(&env, &contract_id, &DataKey::RefundRequestIndex),
+        INVOICE_TTL_EXTEND_TO
+    );
 }
 
 /// An invoice that is touched again after its TTL has decayed below the

@@ -149,6 +149,95 @@ pub(crate) fn pending_index_remove_many(env: &Env, removed: &Vec<u64>) {
     }
 }
 
+/// Appends `id` to the refund-request index (#1162) if it is not already
+/// present, mirroring the `PendingIndex` maintenance helpers.
+pub(crate) fn refund_request_index_add(env: &Env, id: u64) {
+    let mut ids: Vec<u64> = env
+        .storage()
+        .persistent()
+        .get(&DataKey::RefundRequestIndex)
+        .unwrap_or_else(|| Vec::new(env));
+    if ids.first_index_of(id).is_some() {
+        return;
+    }
+    ids.push_back(id);
+    env.storage()
+        .persistent()
+        .set(&DataKey::RefundRequestIndex, &ids);
+    bump_persistent(env, &DataKey::RefundRequestIndex);
+}
+
+/// Removes `id` from the refund-request index (#1162) if present, skipping the
+/// write entirely when it is not indexed.
+pub(crate) fn refund_request_index_remove(env: &Env, id: u64) {
+    let mut ids: Vec<u64> = match env.storage().persistent().get(&DataKey::RefundRequestIndex) {
+        Some(v) => v,
+        None => return,
+    };
+    if let Some(index) = ids.first_index_of(id) {
+        ids.remove(index);
+        env.storage()
+            .persistent()
+            .set(&DataKey::RefundRequestIndex, &ids);
+        bump_persistent(env, &DataKey::RefundRequestIndex);
+    }
+}
+
+/// Removes several ids from the refund-request index (#1162) with a single read
+/// and at most a single write.
+pub(crate) fn refund_request_index_remove_many(env: &Env, removed: &Vec<u64>) {
+    if removed.is_empty() {
+        return;
+    }
+    let mut ids: Vec<u64> = match env.storage().persistent().get(&DataKey::RefundRequestIndex) {
+        Some(v) => v,
+        None => return,
+    };
+    let mut changed = false;
+    for id in removed.iter() {
+        if let Some(index) = ids.first_index_of(id) {
+            ids.remove(index);
+            changed = true;
+        }
+    }
+    if changed {
+        env.storage()
+            .persistent()
+            .set(&DataKey::RefundRequestIndex, &ids);
+        bump_persistent(env, &DataKey::RefundRequestIndex);
+    }
+}
+
+/// Returns a page of ids from the refund-request index (#1162).
+///
+/// `limit` is clamped to [`MAX_PAGE_LIMIT`] and a `start` past the end of the
+/// index yields an empty page, consistent with `get_pending_ids` and
+/// `get_invoices_by_payer`.
+pub(crate) fn refund_request_index_page(env: &Env, start: u32, limit: u32) -> Vec<u64> {
+    let ids: Vec<u64> = env
+        .storage()
+        .persistent()
+        .get(&DataKey::RefundRequestIndex)
+        .unwrap_or_else(|| Vec::new(env));
+    let len = ids.len();
+    if start >= len {
+        return Vec::new(env);
+    }
+    let capped = if limit > MAX_PAGE_LIMIT {
+        MAX_PAGE_LIMIT
+    } else {
+        limit
+    };
+    let end = core::cmp::min(start.saturating_add(capped), len);
+    let mut page = Vec::new(env);
+    for i in start..end {
+        if let Some(id) = ids.get(i) {
+            page.push_back(id);
+        }
+    }
+    page
+}
+
 /// Records `id` in `payer`'s index (#711).
 ///
 /// Append-only by position, mirroring the merchant index: the count doubles as

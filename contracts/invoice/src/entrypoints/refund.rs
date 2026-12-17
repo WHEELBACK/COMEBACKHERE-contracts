@@ -11,10 +11,11 @@ use crate::refund::{
 };
 use crate::validation::{require_admin, require_not_paused};
 use crate::{
-    DataKey, Invoice, InvoiceContract, InvoiceContractArgs, InvoiceContractClient, InvoiceError,
-    InvoiceStatus, MaybeAddress, NetRefund,
+    refund_request_index_add, refund_request_index_remove, DataKey, Invoice, InvoiceContract,
+    InvoiceContractArgs, InvoiceContractClient, InvoiceError, InvoiceStatus, MaybeAddress,
+    NetRefund, MAX_PAGE_LIMIT,
 };
-use soroban_sdk::{contractimpl, Address, Env};
+use soroban_sdk::{contractimpl, Address, Env, Vec};
 
 #[contractimpl]
 impl InvoiceContract {
@@ -57,6 +58,7 @@ impl InvoiceContract {
         let now = env.ledger().timestamp();
         invoice.status = InvoiceStatus::RefundRequested;
         crate::store_invoice(&env, &invoice)?;
+        refund_request_index_add(&env, id);
         // Store the request timestamp for get_refund_status (#700).
         env.storage()
             .persistent()
@@ -99,6 +101,7 @@ impl InvoiceContract {
 
         invoice.status = InvoiceStatus::Refunded;
         crate::store_invoice(&env, &invoice)?;
+        refund_request_index_remove(&env, id);
         append_history(
             &env,
             id,
@@ -179,6 +182,7 @@ impl InvoiceContract {
 
         invoice.status = InvoiceStatus::Refunded;
         crate::store_invoice(&env, &invoice)?;
+        refund_request_index_remove(&env, id);
         env.storage()
             .persistent()
             .set(&DataKey::RefundBreakdown(id), &refund);
@@ -297,6 +301,7 @@ impl InvoiceContract {
 
         invoice.status = InvoiceStatus::Paid;
         crate::store_invoice(&env, &invoice)?;
+        refund_request_index_remove(&env, id);
         append_history(
             &env,
             id,
@@ -305,5 +310,31 @@ impl InvoiceContract {
         );
         events::refund_rejected(&env, id, &invoice);
         Ok(())
+    }
+
+    /// Paginated read of the append-only index of invoice IDs currently in
+    /// `RefundRequested` status (#1162). Read-only; no auth required.
+    ///
+    /// `limit` is clamped to `MAX_PAGE_LIMIT`. An out-of-range `start` yields
+    /// an empty vector.
+    pub fn get_refund_requested_ids_page(env: Env, start: u64, limit: u32) -> Vec<u64> {
+        let index: Vec<u64> = env
+            .storage()
+            .persistent()
+            .get(&DataKey::RefundRequestIndex)
+            .unwrap_or_else(|| Vec::new(&env));
+        let len = index.len() as u64;
+        if start >= len {
+            return Vec::new(&env);
+        }
+        let limit = limit.min(MAX_PAGE_LIMIT) as u64;
+        let end = start.saturating_add(limit).min(len);
+        let mut page = Vec::new(&env);
+        let mut i = start;
+        while i < end {
+            page.push_back(index.get(i as u32).unwrap());
+            i += 1;
+        }
+        page
     }
 }

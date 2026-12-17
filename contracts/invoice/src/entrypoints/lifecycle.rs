@@ -231,6 +231,41 @@ impl InvoiceContract {
             .unwrap_or(0u64)
     }
 
+    /// #1161: return elapsed seconds relative to the invoice's `expires_at`.
+    ///
+    /// Uses the same clock and comparison semantics as `validate_not_expired`:
+    /// an invoice is expired once `now >= expires_at`. For expired invoices
+    /// (including the exact boundary `now == expires_at`) this returns
+    /// `now - expires_at`; for unexpired invoices it returns `expires_at - now`.
+    /// Negative results are clamped to zero via saturating subtraction, so the
+    /// returned value is always non-negative.
+    pub fn get_invoice_age_seconds(env: Env, id: u64) -> Result<u64, InvoiceError> {
+        let invoice: Invoice = env
+            .storage()
+            .persistent()
+            .get(&DataKey::Invoice(id))
+            .ok_or(InvoiceError::NotFound)?;
+        let now = env.ledger().timestamp();
+        if now >= invoice.expires_at {
+            Ok(now.saturating_sub(invoice.expires_at))
+        } else {
+            Ok(invoice.expires_at.saturating_sub(now))
+        }
+    }
+
+    /// #1163: return how many invoices `payer` has paid, as recorded in the
+    /// payer index. Returns `0` for unknown payers.
+    ///
+    /// The count reflects indexed entries only: it is capped by
+    /// [`MAX_PAYER_INDEX_ENTRIES`], so payments beyond the cap are accepted but
+    /// not counted here.
+    pub fn get_payer_invoice_count(env: Env, payer: Address) -> u64 {
+        env.storage()
+            .persistent()
+            .get(&DataKey::PayerIndexCount(payer))
+            .unwrap_or(0u64)
+    }
+
     /// Return all IDs currently in the pending index.
     pub fn get_pending_ids(env: Env) -> Vec<u64> {
         env.storage()
