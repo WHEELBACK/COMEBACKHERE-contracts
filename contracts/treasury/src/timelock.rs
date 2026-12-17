@@ -340,6 +340,19 @@ impl TreasuryContract {
     /// seconds (#732). Falls back to the 24 h default when it has never been changed
     /// via `propose_signer_change(UpdateTimelockDelay(..))` /
     /// `execute_signer_change`.
+    /// Sets the delay for future proposals; existing executable_at values are unchanged.
+    /// Admin authenticated. Bounds: one hour through 30 days, inclusive.
+    pub fn set_timelock_delay(env: Env, admin: Address, seconds: u64) -> Result<(), TreasuryError> {
+        require_admin(&env, &admin);
+        if !(MIN_TIMELOCK_DELAY_SECS..=MAX_TIMELOCK_DELAY_SECS).contains(&seconds) {
+            return Err(TreasuryError::InvalidTimelockDelay);
+        }
+        let old = current_timelock_delay(&env);
+        env.storage().instance().set(&DataKey::TimelockDelaySecs, &seconds);
+        env.events().publish((Symbol::new(&env, "timelock_delay_updated"),), (old, seconds));
+        Ok(())
+    }
+
     pub fn get_timelock_delay(env: Env) -> u64 {
         current_timelock_delay(&env)
     }

@@ -418,6 +418,13 @@ pub enum DataKey {
     TimelockDelaySecs,
     /// Granular role assignment per account (persistent storage, #969).
     Role(Address),
+    /// Ledger timestamp at which the contract was paused (#1175).
+    PausedAt,
+    /// Short reason symbol recorded alongside a `pause_with_reason` call (#1175).
+    PauseReason,
+    /// Current storage/ABI schema version (#1168). Bumped on backwards-incompatible
+    /// `DataKey` layout or entrypoint ABI changes.
+    SchemaVersion,
 }
 
 /// Returns the approval weight assigned to `signer`, or `0` if not registered.

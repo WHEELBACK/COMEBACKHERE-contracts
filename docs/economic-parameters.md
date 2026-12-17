@@ -52,9 +52,9 @@ with **100 pending settlements across 10 tokens** using `env.budget()`.
 
 | Scenario | CPU instructions | Memory (bytes) |
 |---|---|---|
-| 100 settlements / 10 tokens | _recorded from test run_ | _recorded from test run_ |
+| 100 settlements / 10 tokens | **Not measured in this change** | **Not measured in this change** |
 
-Re-run `cargo test -p treasury --test pending_metrics_budget_test -- --nocapture`
+Re-run `cargo test -p comebackhere-treasury --test pending_metrics_budget_test -- --nocapture`
 to refresh these numbers after changing the aggregation logic.
 
 ## Settlement-Workflow (`contracts/settlement-workflow/src`)
@@ -93,3 +93,14 @@ If you add or change a tunable constant in any contract, update this table
 in the same change. This table is a manually maintained cross-reference, not
 generated from source — it will drift if only the source-level `///` comment
 is updated.
+
+### Refreshing pending-metrics measurements
+
+The existing `contracts/treasury/tests/pending_metrics_budget_test.rs` prepares
+100 settlements across 10 tokens and resets the budget immediately before the
+measured read. Run the command above using the repository's pinned toolchain.
+Record `rustc --version`, the `soroban-sdk` version in Cargo.lock, OS/architecture,
+and the test profile (`test`, unoptimized unless explicitly overridden) with the
+printed `cpu` and `mem` values. Do not substitute estimates for observed values.
+The Drips no-test-run workflow did not produce measurements; the table remains
+explicitly unmeasured pending a maintainer run.

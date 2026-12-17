@@ -431,20 +431,18 @@ locked out by a mistyped or compromised successor address.
 
 `force_cancel_settlement` (see #457) is an emergency-only admin override for a settlement that is permanently stuck in `Pending` or `OnHold` and unreachable through the normal `cancel_settlement`/dispute-resolution paths — for example when the signer weight required to reach quorum has become unavailable. Unlike `cancel_settlement`, it requires only `admin` auth rather than signer quorum, which is exactly why it must be used sparingly and only as a last resort: confirm normal recovery paths are genuinely unavailable before calling it. It force-cancels one specifically identified settlement by ID only — it never touches signer weights, thresholds, or other settlements. Every call emits a distinct `settlement_force_cancelled` event (separate from `settlement_cancelled`) carrying the invoking admin's address for audit purposes. If an admin-action timelock lands in this repo, this entrypoint should be gated behind it.
 
-### Paginated disputes
+| Legacy entrypoint | Status | Replacement |
+| --- | --- | --- |
+| `update_threshold` | Deprecated; still emits `threshold_updated` and `update_threshold_deprecated` | `propose_signer_change(UpdateThreshold(..))`, then `execute_signer_change` after the delay |
 
-`get_disputes_by_settlement_page(settlement_id, start, limit)` returns at most
-50 records in insertion/ID order. Start is a zero-based offset; zero limit,
-unknown settlement or a past-end start returns an empty vector. Saturating bounds
-handle very large input values. `get_disputes_by_settlement` is the legacy full
-vector reader retained for compatibility.
+`get_allowed_tokens_page(start, limit)` returns the insertion-ordered allowlist,
+capped at 20 items. Zero limit, empty lists and past-end offsets return an empty
+vector. Saturating addition handles large offsets safely. Removal preserves the
+relative ordering of remaining tokens.
 
-### Pending signer-change pagination
+### Timelock delay setter
 
-Already available: `list_pending_signer_changes(start_after, limit)` uses an
-exclusive proposal-ID cursor (pass 0 initially), returns only Pending proposals
-in ascending ID order, and caps the output at 50. Use the last returned ID as the
-next cursor. Executed/cancelled proposals are omitted; zero limit returns an empty
-page. It scans historical IDs to find pending proposals, so the cap bounds the
-returned page rather than the total historical scan cost. This change confirms
-the existing ABI and deliberately preserves its cursor semantics.
+`set_timelock_delay(admin, seconds)` requires the stored administrator's
+signature. The inclusive range is 3,600–2,592,000 seconds (one hour–30 days).
+It affects future proposals; already stored `executable_at` timestamps remain
+unchanged. Emits `timelock_delay_updated` with `(old_seconds, new_seconds)`.

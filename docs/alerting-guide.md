@@ -54,3 +54,8 @@ entrypoints on an interval.
   read-only monitoring.
 - None of the thresholds above are protocol-enforced — they're operational
   judgment calls. Revisit them once real production traffic patterns exist.
+
+Treat `emergency_withdraw_details` as a critical treasury-drain alert. Decode
+stored admin, token, recipient and amount; correlate with the same transaction's
+legacy `emergency_withdraw` to avoid duplicate alerts. This path requires a paused
+treasury and every active signer, rather than a single admin authorization.

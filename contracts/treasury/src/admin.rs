@@ -122,6 +122,7 @@ impl TreasuryContract {
             .set(&DataKey::Threshold, &new_threshold);
         env.events()
             .publish((Symbol::new(&env, "threshold_updated"),), new_threshold);
+        env.events().publish((Symbol::new(&env, "update_threshold_deprecated"),), new_threshold);
         Self::verify_invariants(env)?;
         Ok(())
     }
@@ -277,12 +278,13 @@ impl TreasuryContract {
         expiry_secs: u64,
     ) -> Result<(), TreasuryError> {
         Self::require_role(&env, &admin, ROLE_ADMIN)?;
+        let old_seconds = Self::get_settlement_expiry(env.clone());
         env.storage()
             .instance()
             .set(&DataKey::SettlementExpirySecs, &expiry_secs);
         env.events().publish(
             (Symbol::new(&env, "settlement_expiry_updated"),),
-            expiry_secs,
+            (old_seconds, expiry_secs),
         );
         Self::verify_invariants(env)?;
         Ok(())

@@ -113,6 +113,9 @@ by ID in the second topic; the pause events have none, being contract-wide).
 
 ## Compliance contract
 
+Upgrade event: `compliance_upgraded` has topics `(Symbol::new(&env, "compliance_upgraded"),)`
+and data `admin: Address`; emitted by the admin-authenticated `upgrade` entrypoint.
+
 Source: `contracts/compliance/src/lib.rs` (single-file contract; no submodules).
 
 | Event | Topics | Data type | Emitted by |
@@ -337,3 +340,25 @@ Source: `contracts/treasury/src/{lib,settlements,disputes,deposits,holds,signers
 - `rotation_executed` and `rotation_approved` can both be published for the same
   `approve_signer_rotation` call, in that order, when the approval happens to meet
   threshold on this call.
+
+### Treasury: emergency_withdraw_details
+
+Topics: `(Symbol("emergency_withdraw_details"),)`; data:
+`(stored_admin: Address, token: Address, recipient: Address, amount: i128)`.
+Emitted alongside the legacy `emergency_withdraw(recipient, amount)` event after
+the paused-only, unanimous registered-signer drain. The admin field identifies
+stored ownership; it does not replace unanimous signer authentication.
+
+### Treasury: settlement_expiry_updated payload
+
+Topics remain `(Symbol("settlement_expiry_updated"),)`; data is now
+`(old_seconds: u64, new_seconds: u64)`, replacing the previous new-value-only
+payload. Update indexer decoding when deploying this version. The existing `u64`
+configuration domain is preserved: zero means immediate eligibility for expiry;
+the getter defaults to seven days before configuration.
+
+### Treasury: timelock_delay_updated
+
+Topics: `(Symbol("timelock_delay_updated"),)`; data:
+`(old_seconds: u64, new_seconds: u64)`. Emitted by the stored-admin authenticated
+delay setter after bounds validation. Existing proposals keep their timestamps.
