@@ -113,6 +113,9 @@ by ID in the second topic; the pause events have none, being contract-wide).
 
 ## Compliance contract
 
+Upgrade event: `compliance_upgraded` has topics `(Symbol::new(&env, "compliance_upgraded"),)`
+and data `admin: Address`; emitted by the admin-authenticated `upgrade` entrypoint.
+
 Source: `contracts/compliance/src/lib.rs` (single-file contract; no submodules).
 
 | Event | Topics | Data type | Emitted by |
