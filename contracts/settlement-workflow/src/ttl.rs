@@ -23,6 +23,11 @@ pub const INSTANCE_TTL_EXTEND_TO: u32 = 1_036_800;
 /// Extends the contract instance (and therefore every instance-storage key)
 /// if its TTL has dropped below [`INSTANCE_TTL_THRESHOLD`]. A no-op otherwise,
 /// so calling it on every entrypoint does not rewrite the TTL each time.
+///
+/// Entrypoints call this after their guards (pause checks, auth, config checks)
+/// on the success path. A guard that traps or returns `Err` aborts the
+/// invocation and rolls back its writes, so the TTL bump is not persisted on
+/// those paths and none is needed there.
 pub fn extend_instance(env: &Env) {
     env.storage()
         .instance()
