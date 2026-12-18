@@ -4,8 +4,8 @@
 use compliance_client::ComplianceClient;
 use multisig::{Settlement, SettlementStatus};
 use soroban_sdk::{
-    contract, contractclient, contractimpl, contracttype, token::TokenClient, Address, Env, String,
-    Symbol, Vec,
+    contract, contractclient, contractimpl, contracttype, token::TokenClient, Address, BytesN, Env,
+    String, Symbol, Vec,
 };
 
 pub mod errors;
@@ -310,6 +310,22 @@ impl SettlementWorkflowContract {
     /// entrypoints already do this automatically.
     pub fn extend_ttl(env: Env) {
         ttl::extend_instance(&env);
+    }
+
+    /// Replaces this contract's WASM after authenticating the stored administrator.
+    /// Storage is preserved; schema migration, if a new version needs one, remains
+    /// an explicit follow-up call.
+    /// Emits: `workflow_upgraded` with the administrator address.
+    ///
+    /// Errors: `Unauthorized` if the workflow has not been initialized or the stored
+    /// administrator does not authorize the call.
+    pub fn upgrade(env: Env, new_wasm_hash: BytesN<32>) -> Result<(), TreasuryError> {
+        let admin = Self::get_admin(env.clone())?;
+        Self::require_admin(&env, &admin)?;
+        env.deployer().update_current_contract_wasm(new_wasm_hash);
+        env.events()
+            .publish((Symbol::new(&env, "workflow_upgraded"),), admin);
+        Ok(())
     }
 
     /// Traps with [`TreasuryError::ContractPaused`] while the workflow is paused (#616).

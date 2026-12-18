@@ -171,6 +171,7 @@ Source: `contracts/settlement-workflow/src/lib.rs`.
 | `emergency_pause_configured` | `(Symbol,)` | `(Address, Vec<Address>)` — `(admin, targets)` | `initialize_emergency_pause` |
 | `emergency_pause_completed` | `(Symbol,)` | `(Address, Vec<Address>)` — `(admin, paused)` | `emergency_pause_all` |
 | `emergency_pause_resumed` | `(Symbol,)` | `Vec<Address>` — `(resumed)` | `resume_all` |
+| `workflow_upgraded` | `(Symbol,)` | `Address` (admin) | `upgrade` |
 
 ### Emergency pause coordination (#73)
 
