@@ -23,4 +23,17 @@ pub enum EventEmitterError {
     AgentAlreadyGranted = 5,
     /// Revoking a settlement agent that is not authorized. (#951)
     AgentNotGranted = 6,
+    /// An argument failed validation: empty topic, zero ID, or other out-of-
+    /// range value. (#1120)
+    InvalidInput = 7,
+    /// The event payload exceeds the configured maximum byte size. (#1120)
+    PayloadTooLarge = 8,
+    /// An event with the same idempotency key already exists. (#1120)
+    DuplicateEvent = 9,
+    /// The referenced event was not found. (#1120)
+    EventNotFound = 10,
+    /// The referenced event was already revoked. (#1120)
+    EventAlreadyRevoked = 11,
+    /// The referenced schema was not found. (#1120)
+    SchemaNotFound = 12,
 }

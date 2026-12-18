@@ -228,6 +228,12 @@ Source: `contracts/event-emitter/src/lib.rs`.
 | `schema_registered` | `(Symbol, schema_id: u64)` | `EventSchema` | `register_schema` |
 | `schema_deprecated` | `(Symbol, schema_id: u64)` | `EventSchema` | `deprecate_schema` |
 
+**`EventRecord`** (`contracts/event-emitter/src/lib.rs`): `event_id: u64`,
+`schema_id: u64`, `payload: Bytes`, `revoked: bool`, `created_at: u64`.
+
+**`EventSchema`** (`contracts/event-emitter/src/lib.rs`): `schema_id: u64`,
+`topic: Symbol`, `max_payload_bytes: u32`.
+
 ### Error codes (#955)
 
 Every failing entrypoint returns an `EventEmitterError` variant. The variants are
@@ -362,3 +368,24 @@ the getter defaults to seven days before configuration.
 Topics: `(Symbol("timelock_delay_updated"),)`; data:
 `(old_seconds: u64, new_seconds: u64)`. Emitted by the stored-admin authenticated
 delay setter after bounds validation. Existing proposals keep their timestamps.
+
+---
+
+## Storage Layout contract
+
+Source: `contracts/storage-layout/src/lib.rs`. (#1122)
+
+Events are emitted on every successful balance mutation so off-chain watchers
+can follow state without polling.
+
+| Event | Topics | Data type | Emitted by |
+|---|---|---|---|
+| `balance_set` | `(Symbol, account: Address)` | `(old: Option<i128>, new: i128)` | `set_balance` |
+| `balance_adjusted` | `(Symbol, account: Address)` | `(old: i128, new: i128)` | `adjust_balance` (non-zero delta only) |
+| `balance_cleared` | `(Symbol, account: Address)` | `old: i128` | `clear_balance` (when a balance actually existed) |
+
+`balance_set` carries the previous balance as `Option<i128>` (`None` on first
+write, `Some(previous)` on overwrites). `balance_adjusted` is only published
+when `delta != 0`; zero-delta calls are no-ops and produce no event.
+`balance_cleared` is only published when a balance record was actually removed;
+clearing an absent balance is a no-op and produces no event.
