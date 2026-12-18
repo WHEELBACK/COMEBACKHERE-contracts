@@ -59,14 +59,14 @@ verify beforehand — Soroban will not warn you.
 
 ## 2. The actual CLI commands
 
-This repo pins Stellar CLI `22.8.2` (see `README.md`'s toolchain table and
-`.github/workflows/build.yml`'s `STELLAR_CLI_VERSION`). All commands below
-are written against that version. Confirm your local CLI matches before
-running any of this against a real deployment:
+This repo pins Stellar CLI `30.0.1` in `.github/versions.env`
+(`STELLAR_CLI_VERSION`), which the CI workflows load before installing the CLI.
+All commands below are written against that version. Confirm your local CLI
+matches before running any of this against a real deployment:
 
 ```sh
 stellar --version
-# stellar 22.8.2 ...
+# stellar 30.0.1 ...
 ```
 
 ### Step 1 — Build and locate the new WASM
@@ -175,7 +175,115 @@ live funds are behind the contract address.
   deploy, since it can replace the entire logic of an already-funded
   contract.
 
-## 4. What this guide deliberately does not cover
+## 4. Compliance schema migration walkthrough
+
+The compliance contract is the only contract in this repo with a stored
+schema version and an explicit `migrate` entrypoint. This section covers the
+version range it supports, what each step changes, how it fails, and the CLI
+sequence for moving a live deployment through an upgrade and a migration. It
+assumes you have read sections 1–3.
+
+### 4.1 Supported versions
+
+`CURRENT_SCHEMA_VERSION` in `contracts/compliance/src/lib.rs` is `2`. The
+version lives in instance storage under `DataKey::SchemaVersion`.
+`get_schema_version` returns `1` when that key is unset, which is how
+deployments from before schema versioning read.
+
+| Stored version | `get_schema_version` returns | `migrate(admin)` does |
+|---|---|---|
+| `1` (or unset) | `1` | Sets the marker to `2`, publishes `("schema_migrated",)` with `(1, 2)`, returns `2` |
+| `2` | `2` | Nothing. Returns `2`. Safe to re-run. |
+| Anything else (`0`, `3` and above) | The stored value | Returns `UnexpectedSchemaVersion` (contract error `#7`) and writes nothing |
+
+### 4.2 What each migration step changes
+
+- **v1 → v2:** only the version marker changes. The code comment in
+  `migrate` records that this step changes no stored data layout, so the
+  per-address `Allowed`, `Blocked`, expiry, tier and jurisdiction entries and
+  the address index are left as they are. There is no data rewrite and no
+  backfill.
+- **No other steps exist.** A future schema version needs a new migration
+  arm in `migrate`, a bumped `CURRENT_SCHEMA_VERSION`, and an updated
+  `EXPECTED_SCHEMA_VERSION` in `contracts/compliance/tests/schema_version_test.rs`.
+  The header of that test file lists the required steps.
+
+### 4.3 Error handling
+
+`migrate` checks in this order:
+
+1. The caller must be the stored administrator, otherwise `Unauthorized`.
+   This check runs before the version check, so a non-admin caller on an
+   unsupported version sees `Unauthorized`, not `UnexpectedSchemaVersion`.
+2. If the stored version equals `CURRENT_SCHEMA_VERSION`, return it. No-op.
+3. If the stored version is not `CURRENT_SCHEMA_VERSION - 1`, return
+   `UnexpectedSchemaVersion`.
+
+`UnexpectedSchemaVersion` changes nothing. Treat it as a stop signal: the
+installed WASM has no migration path from what is stored. Do not retry it,
+and do not work around it by upgrading to a different WASM. Re-read
+`get_schema_version`, confirm which WASM is actually at that address, and
+find out how the deployment reached that version before going further.
+
+### 4.4 CLI walkthrough
+
+`$COMPLIANCE_CONTRACT`, `$ADMIN` and `$NETWORK` are the same placeholders used
+in `contracts/compliance/README.md`. `$ADMIN` must be the key whose address is
+the stored administrator, since both `upgrade` and `migrate` are
+admin-authenticated. Run the whole sequence on testnet against a deployment
+with the same stored version first.
+
+```sh
+# 0. Confirm the pinned CLI (30.0.1, per .github/versions.env)
+stellar --version
+
+# 1. Build the compliance WASM and install it. This does not touch the live contract.
+cargo build --target wasm32-unknown-unknown --release -p comebackhere-compliance
+stellar contract install \
+  --wasm target/wasm32-unknown-unknown/release/compliance.wasm \
+  --source upgrade-admin \
+  --network "$NETWORK"
+# Record the returned hash as $NEW_WASM_HASH.
+
+# 2. Read the stored version before upgrading. Expect 1 or 2.
+stellar contract invoke \
+  --id "$COMPLIANCE_CONTRACT" --source "$ADMIN" --network "$NETWORK" \
+  -- get_schema_version
+
+# 3. Swap the code. Storage and the version marker are preserved.
+stellar contract invoke \
+  --id "$COMPLIANCE_CONTRACT" --source "$ADMIN" --network "$NETWORK" \
+  -- upgrade --new_wasm_hash "$NEW_WASM_HASH"
+
+# 4. Confirm the upgrade alone did not change the marker. Expect the step 2 value.
+stellar contract invoke \
+  --id "$COMPLIANCE_CONTRACT" --source "$ADMIN" --network "$NETWORK" \
+  -- get_schema_version
+
+# 5. Migrate only if step 4 returned 1. Expect 2.
+#    If the call fails with contract error #7, stop (see 4.3).
+stellar contract invoke \
+  --id "$COMPLIANCE_CONTRACT" --source "$ADMIN" --network "$NETWORK" \
+  -- migrate --admin "$ADMIN"
+
+# 6. Verify. Expect 2, and a known address should read the same as before the upgrade.
+stellar contract invoke \
+  --id "$COMPLIANCE_CONTRACT" --source "$ADMIN" --network "$NETWORK" \
+  -- get_schema_version
+stellar contract invoke \
+  --id "$COMPLIANCE_CONTRACT" --network "$NETWORK" \
+  -- is_allowed --address "$ADDRESS"
+```
+
+`migrate` is idempotent. If step 5 succeeded but the response was lost, run
+step 6 to check the marker rather than migrating again.
+
+Rolling back after a successful `migrate` is not covered by this guide. The
+stored marker is now `2`, and this guide does not establish that the v1 WASM
+behaves correctly against a `2` marker. Verify that on testnet before a
+production migration relies on a rollback.
+
+## 5. What this guide deliberately does not cover
 
 - The rules for *which* storage-shape changes are safe: see
   `ARCHITECTURE.md`'s Storage Migration Strategy (#113).
