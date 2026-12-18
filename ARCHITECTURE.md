@@ -256,6 +256,22 @@ because that crate was already a dependency).
 | 9 | `EmergencyPauseActive` | The target set cannot be repointed while an emergency pause is open |
 | 10 | `NotEmergencyPaused` | `resume_all` was called with no emergency pause active |
 
+### Recovery Manager Contract (`RecoveryError` — range 1..=8)
+
+Errors returned by `contracts/recovery-manager`. See its
+[README](contracts/recovery-manager/README.md) for events and invariants.
+
+| Code | Name | Description |
+|---|---|---|
+| 1 | `NotInitialized` | Reserved; no entry point currently returns it |
+| 2 | `AlreadyInitialized` | `initialize` has already been called |
+| 3 | `Unauthorized` | Reserved; no entry point currently returns it (auth failures abort via `require_auth`) |
+| 4 | `InvalidAmount` | `deposit`, `partial_settle` or `preview_partial_settle` received an amount `<= 0` |
+| 5 | `InsufficientBalance` | Settlement amount exceeds the account's balance |
+| 6 | `ArithmeticUnderflow` | Balance subtraction failed the checked-math guard |
+| 7 | `ArithmeticOverflow` | A deposit balance or `TotalRecovered` addition exceeded `i128` |
+| 8 | `InvalidSettlement` | Reserved; no entry point currently returns it |
+
 ---
 
 ## Shared Crates — Types, Not Storage
