@@ -95,8 +95,11 @@ The one failure that *does* reject the entire batch is a failed compliance gate
 (`Err(ComplianceCheckFailed)`), because there is no partial credit for a
 non-compliant merchant.
 
-Emits: `settlement_workflow_executed` → `(merchant, token_contract)` once per
-settlement actually executed.
+Emits: `settlement_workflow_executed` → `(merchant, token_contract, amount)` once per
+settlement actually executed, followed by exactly one `workflow_batch_completed` →
+`(requested, executed)` summary. The summary is emitted even when `executed == 0`, so
+a fully-skipped batch is observable; `requested != executed` means some IDs were
+skipped.
 
 ## Who can call what
 
