@@ -35,4 +35,7 @@ pub enum FeeManagerError {
 
     /// A state-mutating call was made while the contract is paused.
     ContractPaused = 7,
+
+    /// `accept_admin` was called but no admin transfer has been nominated.
+    NoPendingAdmin = 8,
 }
