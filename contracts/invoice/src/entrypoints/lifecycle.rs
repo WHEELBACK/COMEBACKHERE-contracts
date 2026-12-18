@@ -278,6 +278,18 @@ impl InvoiceContract {
             .unwrap_or_else(|| Vec::new(&env))
     }
 
+    /// #1146: return the total number of invoices created for `merchant`.
+    ///
+    /// Reads `DataKey::MerchantInvoiceCount(merchant)` written by
+    /// `create_invoice` and `batch_create_invoice`. Returns `0` for unknown
+    /// merchants (those who have never created an invoice).
+    pub fn get_merchant_invoice_count(env: Env, merchant: Address) -> u64 {
+        env.storage()
+            .persistent()
+            .get(&DataKey::MerchantInvoiceCount(merchant))
+            .unwrap_or(0u64)
+    }
+
     // Issue #49: merchant or admin may cancel a pending invoice
     pub fn cancel_invoice(env: Env, caller: Address, id: u64) -> Result<(), InvoiceError> {
         caller.require_auth();
