@@ -12,10 +12,12 @@
     "get_emergency_pause_targets",
     "get_emergency_paused_at",
     "get_error_message",
+    "get_pause_reason",
     "get_treasury_id",
     "initialize_emergency_pause",
     "is_paused",
     "pause",
+    "pause_with_reason",
     "resume_all",
     "transfer_admin",
     "unpause",
@@ -31,6 +33,7 @@
     "settlement_workflow_paused",
     "settlement_workflow_unpaused",
     "workflow_batch_completed",
-    "workflow_initialized"
+    "workflow_initialized",
+    "workflow_pause_reason"
   ]
 }

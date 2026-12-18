@@ -99,6 +99,9 @@ pub enum DataKey {
     /// Circuit-breaker flag — when `true`, both `execute_with_compliance*`
     /// entrypoints are rejected (#616).
     Paused,
+    /// Short reason code recorded by `pause_with_reason`, or absent when the
+    /// workflow is not paused with a reason. Cleared by `pause` and `unpause`.
+    PauseReason,
 }
 
 /// Reference on-chain implementation of the `SettlementWorkflow` role described in
@@ -247,21 +250,46 @@ impl SettlementWorkflowContract {
 
     /// Pauses the workflow (admin-only, #616): both `execute_with_compliance*`
     /// entrypoints trap with `ContractPaused` until `unpause` is called.
+    /// Clears any reason recorded by a previous `pause_with_reason`.
     /// Emits: `settlement_workflow_paused`.
     pub fn pause(env: Env, admin: Address) -> Result<(), TreasuryError> {
         Self::require_admin(&env, &admin)?;
         env.storage().instance().set(&DataKey::Paused, &true);
+        env.storage().instance().remove(&DataKey::PauseReason);
         ttl::extend_instance(&env);
         env.events()
             .publish((Symbol::new(&env, "settlement_workflow_paused"),), admin);
         Ok(())
     }
 
+    /// Pauses the workflow and records a short reason code (admin-only), so an
+    /// emergency pause is auditable with context. Behaves exactly like `pause`
+    /// otherwise.
+    /// Emits: `settlement_workflow_paused` (as `pause`) and `workflow_pause_reason`
+    /// with `(admin, reason)`.
+    pub fn pause_with_reason(
+        env: Env,
+        admin: Address,
+        reason: Symbol,
+    ) -> Result<(), TreasuryError> {
+        Self::require_admin(&env, &admin)?;
+        env.storage().instance().set(&DataKey::Paused, &true);
+        env.storage().instance().set(&DataKey::PauseReason, &reason);
+        ttl::extend_instance(&env);
+        env.events()
+            .publish((Symbol::new(&env, "settlement_workflow_paused"),), admin.clone());
+        env.events()
+            .publish((Symbol::new(&env, "workflow_pause_reason"),), (admin, reason));
+        Ok(())
+    }
+
     /// Resumes normal operation after a pause (admin-only, #616).
+    /// Clears any stored pause reason.
     /// Emits: `settlement_workflow_unpaused`.
     pub fn unpause(env: Env, admin: Address) -> Result<(), TreasuryError> {
         Self::require_admin(&env, &admin)?;
         env.storage().instance().set(&DataKey::Paused, &false);
+        env.storage().instance().remove(&DataKey::PauseReason);
         ttl::extend_instance(&env);
         env.events()
             .publish((Symbol::new(&env, "settlement_workflow_unpaused"),), admin);
@@ -271,6 +299,12 @@ impl SettlementWorkflowContract {
     /// Returns `true` while the workflow is paused (#616).
     pub fn is_paused(env: Env) -> bool {
         Self::is_paused_flag(&env)
+    }
+
+    /// Returns the reason recorded by the active `pause_with_reason`, or `None`
+    /// when the workflow is not paused with a reason.
+    pub fn get_pause_reason(env: Env) -> Option<Symbol> {
+        env.storage().instance().get(&DataKey::PauseReason)
     }
 
     /// Returns the current workflow admin.

@@ -55,6 +55,21 @@ the pinned compliance instance and the pinned treasury instance.
 | `initialize` | None (deployer) | `compliance_id: Address, treasury_id: Address` | `()` | Traps with `AlreadyInitialized` on a second call |
 | `execute_with_compliance` | None at this contract's boundary — see [Who can call what](#who-can-call-what) | `settlement_id: u64, token_contract: Address, merchant: Address` | `Result<(), TreasuryError>` | `ComplianceCheckFailed` |
 | `execute_with_compliance_batch` | None at this contract's boundary — see [Who can call what](#who-can-call-what) | `settlement_ids: Vec<u64>, token_contract: Address, merchant: Address` | `Result<Vec<u64>, TreasuryError>` | `ComplianceCheckFailed` |
+| `pause` | `admin` | `admin: Address` | `Result<(), TreasuryError>` | `Unauthorized` |
+| `pause_with_reason` | `admin` | `admin: Address, reason: Symbol` | `Result<(), TreasuryError>` | `Unauthorized` |
+| `unpause` | `admin` | `admin: Address` | `Result<(), TreasuryError>` | `Unauthorized` |
+| `get_pause_reason` | None | None | `Option<Symbol>` | None |
+
+### `pause_with_reason`
+
+Pauses the workflow exactly like `pause`, while also recording a short reason
+code (for example `incident` or `maintenance`) so an emergency pause is
+auditable with context. `get_pause_reason()` returns that code while the
+workflow is paused, and `None` otherwise. `pause` clears any previously recorded
+reason, so a stale reason never describes a later pause. `unpause` clears it too.
+
+Emits: `settlement_workflow_paused` → `admin` (same as `pause`), followed by
+`workflow_pause_reason` → `(admin, reason)`.
 
 ### `initialize`
 
@@ -139,6 +154,8 @@ stellar contract invoke \
 | `ComplianceId` | `Address` | Instance | Pinned compliance contract instance |
 | `TreasuryId` | `Address` | Instance | Pinned treasury contract instance |
 | `ExecutedSettlements` | `Vec<u64>` | Persistent | Reserved for the ordered list of settlement IDs executed through this gated path |
+| `Paused` | `bool` | Instance | Circuit-breaker flag set by `pause` / `pause_with_reason` |
+| `PauseReason` | `Symbol` | Instance | Reason code from the active `pause_with_reason`; absent when not paused with a reason. Cleared by `pause` and `unpause` |
 
 `ExecutedSettlements` is declared but not yet read or written by any entrypoint —
 it is reserved for the settlement-history export tracked in #373. The variant
