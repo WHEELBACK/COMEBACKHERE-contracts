@@ -149,3 +149,15 @@ impl WorkflowError {
         }
     }
 }
+
+// Compile-time guard (#874): `ALL` must list codes 1..=N contiguously and every
+// entry must carry a non-empty message, so each variant stays reachable through
+// `get_error_message`. Reordering `ALL` or mapping a variant to "" breaks the build.
+const _: () = {
+    let mut i = 0;
+    while i < WorkflowError::ALL.len() {
+        assert!(WorkflowError::ALL[i].code() == i as u32 + 1);
+        assert!(!WorkflowError::ALL[i].message().is_empty());
+        i += 1;
+    }
+};
