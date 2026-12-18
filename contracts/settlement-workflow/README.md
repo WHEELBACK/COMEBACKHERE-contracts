@@ -53,6 +53,7 @@ the pinned compliance instance and the pinned treasury instance.
 | Function | Auth Required | Parameters | Returns | Errors |
 |----------|---------------|------------|---------|--------|
 | `initialize` | None (deployer) | `compliance_id: Address, treasury_id: Address` | `()` | Traps with `AlreadyInitialized` on a second call |
+| `get_schema_version` | None | None | `u32` | None |
 | `execute_with_compliance` | None at this contract's boundary — see [Who can call what](#who-can-call-what) | `settlement_id: u64, token_contract: Address, merchant: Address` | `Result<(), TreasuryError>` | `ComplianceCheckFailed` |
 | `execute_with_compliance_batch` | None at this contract's boundary — see [Who can call what](#who-can-call-what) | `settlement_ids: Vec<u64>, token_contract: Address, merchant: Address` | `Result<Vec<u64>, TreasuryError>` | `ComplianceCheckFailed` |
 

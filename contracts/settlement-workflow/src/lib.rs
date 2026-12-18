@@ -99,7 +99,15 @@ pub enum DataKey {
     /// Circuit-breaker flag — when `true`, both `execute_with_compliance*`
     /// entrypoints are rejected (#616).
     Paused,
+    /// Storage/ABI schema version (`SCHEMA_VERSION`). Written once by the
+    /// constructor and read by `get_schema_version`. See `docs/STORAGE_VERSIONING.md`.
+    SchemaVersion,
 }
+
+/// Storage/ABI schema generation written at construction and reported by
+/// `get_schema_version`. Bump on backwards-incompatible `DataKey` layout or
+/// entrypoint ABI changes.
+pub(crate) const SCHEMA_VERSION: u32 = 1;
 
 /// Reference on-chain implementation of the `SettlementWorkflow` role described in
 /// `ARCHITECTURE.md`: gates `Treasury::execute_settlement` behind
@@ -129,6 +137,9 @@ impl SettlementWorkflowContract {
         env.storage()
             .instance()
             .set(&DataKey::TreasuryId, &treasury_id);
+        env.storage()
+            .instance()
+            .set(&DataKey::SchemaVersion, &SCHEMA_VERSION);
         ttl::extend_instance(&env);
         env.events().publish(
             (Symbol::new(&env, "workflow_initialized"),),
@@ -243,6 +254,16 @@ impl SettlementWorkflowContract {
             .instance()
             .get(&DataKey::TreasuryId)
             .ok_or(WorkflowError::NotConfigured)
+    }
+
+    /// Returns the storage/ABI schema version written at construction, so
+    /// upgrade verification can match it against the expected generation.
+    /// Returns `0` only if the constructor never ran (no version recorded).
+    pub fn get_schema_version(env: Env) -> u32 {
+        env.storage()
+            .instance()
+            .get(&DataKey::SchemaVersion)
+            .unwrap_or(0)
     }
 
     /// Pauses the workflow (admin-only, #616): both `execute_with_compliance*`
