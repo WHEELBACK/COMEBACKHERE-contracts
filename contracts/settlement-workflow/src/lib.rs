@@ -428,6 +428,8 @@ impl SettlementWorkflowContract {
         Self::require_not_paused(&env);
         let (compliance_id, treasury_id) = Self::pinned_contracts(&env);
         ttl::extend_instance(&env);
+        // Pre-check: a single compliance call for the (single) merchant, made
+        // before the settlement loop. The loop below must never call compliance.
         let compliance = ComplianceClient::new(&env, &compliance_id);
         compliance.require_allowed_for_treasury(&merchant)?;
         let treasury = TreasuryOnlyClient::new(&env, &treasury_id);
