@@ -330,7 +330,7 @@ pub struct RefundNetworkFeeUpdatedEvent {
 pub fn refund_network_fee_updated(env: &Env, old_fee: i128, new_fee: i128) {
     env.events().publish(
         (Symbol::new(env, "refund_network_fee_updated"),),
-        RefundNetworkFeeUpdatedEvent { old_fee, new_fee },
+        (old_fee, new_fee),
     );
 }
 
