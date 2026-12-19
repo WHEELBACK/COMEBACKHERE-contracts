@@ -388,3 +388,47 @@ the getter defaults to seven days before configuration.
 Topics: `(Symbol("timelock_delay_updated"),)`; data:
 `(old_seconds: u64, new_seconds: u64)`. Emitted by the stored-admin authenticated
 delay setter after bounds validation. Existing proposals keep their timestamps.
+
+---
+
+## Time-lock contract
+
+Source: `contracts/time-lock/src/events.rs` (lock and pause helpers) and
+`contracts/time-lock/src/lib.rs` (`initialize` and the proposal entrypoints publish inline).
+
+| Event | Topics | Data type | Emitted by |
+|---|---|---|---|
+| `time_lock_initialized` | `(Symbol,)` | `Address` (admin) | `initialize` |
+| `LOCKED` | `(Symbol, id: u64)` | `TimeLock` (`status == Active`) | `create_lock` |
+| `RELEASED` | `(Symbol, id: u64)` | `TimeLock` (`status == Released`) | `release` |
+| `CANCELLED` | `(Symbol, id: u64)` | `TimeLock` (`status == Cancelled`) | `cancel_lock` |
+| `PAUSED` | `(Symbol,)` | `()` | `pause` |
+| `UNPAUSED` | `(Symbol,)` | `()` | `unpause` |
+| `timelock_proposed` | `(Symbol, target: Address)` | `TimelockProposal` (`status == Active`) | `propose_timelock` |
+| `timelock_executed` | `(Symbol, target: Address)` | `TimelockProposal` (`status == Executed`) | `execute_timelock` |
+| `timelock_cancelled` | `(Symbol, target: Address)` | `TimelockProposal` (`status == Cancelled`) | `cancel_timelock` |
+
+Lock and pause event names are uppercase because they are built with `symbol_short!`;
+`time_lock_initialized` and the proposal events are built with `Symbol::new` and are
+lowercase. Match names exactly.
+
+**`TimeLock`** (`contracts/time-lock/src/types.rs`): `id: u64`, `depositor: Address`,
+`beneficiary: Address`, `amount: i128`, `release_at: u64`, `status: LockStatus`.
+`LockStatus`: `Active | Released | Cancelled`.
+
+**`TimelockProposal`** (`contracts/time-lock/src/types.rs`): `target: Address`,
+`delay_secs: u64`, `proposed_at: u64`, `executable_at: u64`, `status: TimelockStatus`.
+`TimelockStatus`: `Active | Executed | Cancelled`.
+
+### Notes for indexers
+
+- There is no separate "execution" event for locks. A lock is paid out only by `release`,
+  which emits `RELEASED`.
+- `LOCKED`, `RELEASED` and `CANCELLED` share the lock ID as their second topic, so one
+  lock's history can be streamed by ID and ordered by ledger sequence and event position.
+  `RELEASED` and `CANCELLED` are only emitted for locks in `Active` status.
+- `PAUSED` and `UNPAUSED` carry no admin address and no ID; they are contract-wide.
+  Attribute them from the transaction that emitted them.
+- Proposal events are keyed by `target`, and the payload is the full record after the
+  transition, so `timelock_executed` and `timelock_cancelled` carry the final status
+  directly. Only one active proposal may exist per target at a time.
