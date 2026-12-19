@@ -257,6 +257,32 @@ message using this table rather than matching on variant names.
 
 ---
 
+## Role Manager contract
+
+Source: `contracts/role-manager/src/lib.rs`.
+
+| Event | Topics | Data type | Emitted by |
+|---|---|---|---|
+| `role_manager_initialized` | `(Symbol,)` | `Address` (admin) | `initialize` |
+| `role_granted` | `(Symbol, account: Address)` | `(admin: Address, account: Address, role: Symbol)` | `grant_role` |
+| `role_revoked` | `(Symbol, account: Address)` | `(admin: Address, account: Address, role: Symbol)` | `revoke_role` |
+| `paused_changed` | `(Symbol,)` | `(admin: Address, paused: bool)` | `set_paused` |
+
+Each event is emitted only after the write it describes has succeeded; a failed
+`grant_role`, `revoke_role`, or `set_paused` call (unauthorized caller, paused contract,
+invalid role, duplicate grant, missing role) emits nothing.
+
+`role_granted` and `role_revoked` carry the caller (`admin`) and the `account` and `role`
+they act on in the data payload, so an indexer can attribute each change without reading
+transaction metadata. `account` is also the second topic for server-side filtering by
+holder. `paused_changed` is emitted on every successful `set_paused` call, including a call
+that sets the flag to its current value.
+
+`sanitize_grants` is an internal helper in `src/invariants.rs` and is not an entrypoint, so
+it does not emit an event.
+
+---
+
 ## Treasury contract
 
 Source: `contracts/treasury/src/{lib,settlements,disputes,deposits,holds,signers}.rs`.
