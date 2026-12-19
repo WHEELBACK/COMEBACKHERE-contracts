@@ -38,6 +38,8 @@ pub enum RoleManagerError {
     StateInconsistency = 8,
     /// An account already holds the maximum number of roles (#936).
     TooManyRoles = 9,
+    /// `accept_admin` called with no pending admin transfer.
+    NoPendingAdmin = 10,
 }
 
 /// Validation errors for role grant/revoke operations.
@@ -79,6 +81,7 @@ impl core::fmt::Display for RoleManagerError {
             RoleManagerError::RoleNotGranted => "role-manager: role not granted",
             RoleManagerError::StateInconsistency => "role-manager: stored state is inconsistent",
             RoleManagerError::TooManyRoles => "role-manager: account role limit reached",
+            RoleManagerError::NoPendingAdmin => "role-manager: no pending admin transfer",
         })
     }
 }
