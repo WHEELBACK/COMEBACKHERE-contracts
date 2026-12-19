@@ -119,6 +119,8 @@ impl AccessControl {
         }
 
         env.storage().persistent().set(&key, &true);
+        env.events()
+            .publish((Symbol::new(&env, "role_granted"),), (role, account));
     }
 
     /// Revokes `role` from `account`. Only the role's admin account may call this.
@@ -137,6 +139,8 @@ impl AccessControl {
         }
 
         env.storage().persistent().remove(&key);
+        env.events()
+            .publish((Symbol::new(&env, "role_revoked"),), (role, account));
     }
 
     /// Renounces `role` for the calling account.
@@ -154,6 +158,8 @@ impl AccessControl {
         }
 
         env.storage().persistent().remove(&key);
+        env.events()
+            .publish((Symbol::new(&env, "role_renounced"),), (role, account));
     }
 
     /// Sets the admin role that controls `role`. Only the current admin may call this.
@@ -168,7 +174,9 @@ impl AccessControl {
 
         env.storage()
             .instance()
-            .set(&DataKey::RoleAdminRole(role), &admin_role);
+            .set(&DataKey::RoleAdminRole(role.clone()), &admin_role);
+        env.events()
+            .publish((Symbol::new(&env, "role_admin_set"),), (role, admin_role));
     }
 
     /// Sets the admin account that manages `role`. Only the current admin may call this.
@@ -182,7 +190,9 @@ impl AccessControl {
 
         env.storage()
             .instance()
-            .set(&DataKey::RoleAdmin(role), &admin);
+            .set(&DataKey::RoleAdmin(role.clone()), &admin);
+        env.events()
+            .publish((Symbol::new(&env, "role_admin_account_set"),), (role, admin));
     }
 
     /// Asserts that `account` holds `role`, panicking with `Unauthorized` otherwise.
