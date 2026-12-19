@@ -8,6 +8,7 @@ members = [
     "contracts/storage-layout",
     "contracts/fee-manager",
     "contracts/event-emitter",
+    "contracts/dispute-resolver",
     "contracts/role-manager",
     "contracts/access-control",
     "contracts/recovery-manager",

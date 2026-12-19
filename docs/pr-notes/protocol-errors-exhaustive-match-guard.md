@@ -5,7 +5,7 @@
 `multisig_version_lock_test.rs` exhaustively pins `TreasuryError` and several
 multisig `#[contracttype]` enums via non-exhaustive-match-fails-to-compile
 guards, but `ProtocolError` in `crates/protocol-errors` — which wraps
-`InvoiceError`, `TreasuryError`, and `ComplianceError` into the single type
+`InvoiceError`, `TreasuryError`, `ComplianceError`, `EventEmitterError`, and `WorkflowError` into the single type
 off-chain integration clients are meant to use — had no equivalent guard
 anywhere in the workspace. A silent change to `ProtocolError`'s shape (a
 variant removed, renamed, or reordered) would break its intended audience
@@ -16,8 +16,9 @@ with nothing catching the drift at compile time.
 - Added `assert_protocol_error_exhaustive` and
   `protocol_error_variants_are_exhaustive` to
   `crates/protocol-errors/tests/protocol_errors_test.rs`: a `match` over
-  `ProtocolError`'s three variants (`Invoice`, `Treasury`, `Compliance`)
-  with no wildcard arm. Adding a fourth contract's error type to
+  `ProtocolError`'s five variants (`Invoice`, `Treasury`, `Compliance`,
+  `EventEmitter`, `Workflow`)
+  with no wildcard arm. Adding another contract's error type to
   `ProtocolError` will fail this file to compile until the new arm is added
   here.
 
