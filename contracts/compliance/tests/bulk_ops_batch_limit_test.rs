@@ -159,9 +159,8 @@ fn bulk_block_one_over_max_batch_size_is_rejected() {
 /// and the returned vec must have exactly `MAX_BATCH_SIZE` entries.
 ///
 /// Note: `bulk_check_addresses` is a read-only query (no auth, no state
-/// mutations, no cooldown). If it does not yet enforce `MAX_BATCH_SIZE` this
-/// test documents the *expected* behaviour and will fail until the cap is added,
-/// serving as the tracking test for that work.
+/// mutations, no cooldown). It enforces `MAX_BATCH_SIZE` the same way the
+/// mutating bulk entrypoints do, so a full-size batch must pass.
 #[test]
 fn bulk_check_exactly_max_batch_size_succeeds() {
     let (env, admin, client) = setup();
@@ -195,10 +194,8 @@ fn bulk_check_exactly_max_batch_size_succeeds() {
 
 /// `MAX_BATCH_SIZE + 1` addresses must be rejected with `BatchTooLarge`.
 ///
-/// `bulk_check_addresses` currently has no size guard. This test documents the
-/// required behaviour: it will fail (and therefore block a merge) until the
-/// cap is enforced, preventing unbounded read loops from exceeding the ledger
-/// budget.
+/// The size guard in `bulk_check_addresses` keeps read loops bounded so they
+/// stay within the ledger budget.
 #[test]
 fn bulk_check_one_over_max_batch_size_is_rejected() {
     let (env, _, client) = setup();
