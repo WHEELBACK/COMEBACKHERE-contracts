@@ -9,7 +9,9 @@
 //! of the four enums without updating this file is a compile error, which is
 //! the point — silent coverage gaps are caught at compile time.
 
-use protocol_errors::{ComplianceError, InvoiceError, ProtocolError, TreasuryError, WorkflowError};
+use protocol_errors::{
+    ComplianceError, EventEmitterError, InvoiceError, ProtocolError, TreasuryError, WorkflowError,
+};
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -147,6 +149,24 @@ fn from_compliance_error_exhaustive() {
     }
 }
 
+// ── EventEmitterError ────────────────────────────────────────────────────────
+
+#[test]
+fn from_event_emitter_error_exhaustive() {
+    use EventEmitterError::*;
+    let cases = [
+        AlreadyInitialized,
+        Unauthorized,
+        InvalidAmount,
+        Underflow,
+        AgentAlreadyGranted,
+        AgentNotGranted,
+    ];
+    for variant in cases {
+        assert_from(variant, ProtocolError::EventEmitter(variant));
+    }
+}
+
 // ── WorkflowError ─────────────────────────────────────────────────────────────
 
 /// Exhaustive `From<WorkflowError>` coverage.
@@ -167,6 +187,9 @@ fn from_workflow_error_exhaustive() {
         SelfPauseTarget,
         EmergencyPauseActive,
         NotEmergencyPaused,
+        ResumeTooEarly,
+        InvariantViolation,
+        SettlementNotExecuted,
     ];
     for variant in cases {
         assert_from(variant, ProtocolError::Workflow(variant));
