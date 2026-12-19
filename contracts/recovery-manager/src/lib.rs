@@ -1,6 +1,6 @@
 #![no_std]
 
-use soroban_sdk::{contract, contracterror, contractimpl, contracttype, Address, Env};
+use soroban_sdk::{contract, contracterror, contractimpl, contracttype, Address, Env, Symbol};
 
 /// Remaining-ledger threshold below which a `Balance` entry's TTL is extended
 /// (~30 days at 5s/ledger).
@@ -60,6 +60,11 @@ impl RecoveryManager {
         env.storage()
             .instance()
             .set(&DataKey::TotalRecovered, &0i128);
+        // Data: (admin, total_recovered) so indexers get the starting state.
+        env.events().publish(
+            (Symbol::new(&env, "recovery_manager_initialized"),),
+            (admin, 0i128),
+        );
         Ok(())
     }
 
@@ -76,6 +81,11 @@ impl RecoveryManager {
             .ok_or(RecoveryError::ArithmeticOverflow)?;
         env.storage().persistent().set(&key, &updated);
         bump_balance_ttl(&env, &from);
+        // Data: (amount deposited, resulting balance).
+        env.events().publish(
+            (Symbol::new(&env, "deposit"), from),
+            (amount, updated),
+        );
         Ok(updated)
     }
 
@@ -138,6 +148,12 @@ impl RecoveryManager {
         env.storage()
             .instance()
             .set(&DataKey::TotalRecovered, &new_total);
+
+        // Data: (amount settled, remaining balance, new total recovered).
+        env.events().publish(
+            (Symbol::new(&env, "partial_settle"), account),
+            (amount, remaining, new_total),
+        );
 
         Ok(remaining)
     }

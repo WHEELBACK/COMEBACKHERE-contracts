@@ -194,6 +194,9 @@ Source: `contracts/settlement-workflow/src/lib.rs`.
 |---|---|---|---|
 | `workflow_initialized` | `(Symbol,)` | `(Address, Address, Address)` — `(admin, compliance_id, treasury_id)` | `initialize` |
 | `settlement_workflow_executed` | `(Symbol, settlement_id: u64)` | `(Address, Address)` — `(merchant, token_contract)` | `execute_with_compliance`, `execute_with_compliance_batch` (per settlement actually executed) |
+| `settlement_workflow_paused` | `(Symbol,)` | `Address` (admin) | `pause`, `pause_with_reason` |
+| `settlement_workflow_unpaused` | `(Symbol,)` | `Address` (admin) | `unpause` |
+| `workflow_pause_reason` | `(Symbol,)` | `(Address, Symbol)` — `(admin, reason)` | `pause_with_reason` (immediately after `settlement_workflow_paused`) |
 | `workflow_batch_completed` | `(Symbol,)` | `(requested: u32, executed: u32)` — `(settlement IDs submitted, settlements actually executed)` | `execute_with_compliance_batch` (exactly once per successful call, including when `executed == 0`) |
 | `emergency_pause_configured` | `(Symbol,)` | `(Address, Vec<Address>)` — `(admin, targets)` | `initialize_emergency_pause` |
 | `emergency_pause_completed` | `(Symbol,)` | `(Address, Vec<Address>)` — `(admin, paused)` | `emergency_pause_all` |
@@ -256,6 +259,12 @@ Source: `contracts/event-emitter/src/lib.rs`.
 | `schema_registered` | `(Symbol, schema_id: u64)` | `EventSchema` | `register_schema` |
 | `schema_deprecated` | `(Symbol, schema_id: u64)` | `EventSchema` | `deprecate_schema` |
 
+**`EventRecord`** (`contracts/event-emitter/src/lib.rs`): `event_id: u64`,
+`schema_id: u64`, `payload: Bytes`, `revoked: bool`, `created_at: u64`.
+
+**`EventSchema`** (`contracts/event-emitter/src/lib.rs`): `schema_id: u64`,
+`topic: Symbol`, `max_payload_bytes: u32`.
+
 ### Error codes (#955)
 
 Every failing entrypoint returns an `EventEmitterError` variant. The variants are
@@ -285,6 +294,29 @@ message using this table rather than matching on variant names.
 
 ---
 
+## Role Manager contract
+
+Source: `contracts/role-manager/src/lib.rs`.
+
+| Event | Topics | Data type | Emitted by |
+|---|---|---|---|
+| `role_manager_initialized` | `(Symbol,)` | `Address` (admin) | `initialize` |
+| `role_granted` | `(Symbol, account: Address)` | `(admin: Address, account: Address, role: Symbol)` | `grant_role` |
+| `role_revoked` | `(Symbol, account: Address)` | `(admin: Address, account: Address, role: Symbol)` | `revoke_role` |
+| `paused_changed` | `(Symbol,)` | `(admin: Address, paused: bool)` | `set_paused` |
+
+Each event is emitted only after the write it describes has succeeded; a failed
+`grant_role`, `revoke_role`, or `set_paused` call (unauthorized caller, paused contract,
+invalid role, duplicate grant, missing role) emits nothing.
+
+`role_granted` and `role_revoked` carry the caller (`admin`) and the `account` and `role`
+they act on in the data payload, so an indexer can attribute each change without reading
+transaction metadata. `account` is also the second topic for server-side filtering by
+holder. `paused_changed` is emitted on every successful `set_paused` call, including a call
+that sets the flag to its current value.
+
+`sanitize_grants` is an internal helper in `src/invariants.rs` and is not an entrypoint, so
+it does not emit an event.
 ## Fee Manager contract
 
 Source: `contracts/fee-manager/src/lib.rs` (single-file contract; no submodules).
@@ -447,6 +479,24 @@ indexers must decode the data payload to key by `role` or `account`. The latest
 whether that account holds the role; `role_renounced` is the self-service counterpart of
 `role_revoked`. `role_admin_set` and `role_admin_account_set` record changes to who administers
 a role, and carry the same meaning as the `(role, ...)` pairs in the data payload.
+## Storage Layout contract
+
+Source: `contracts/storage-layout/src/lib.rs`. (#1122)
+
+Events are emitted on every successful balance mutation so off-chain watchers
+can follow state without polling.
+
+| Event | Topics | Data type | Emitted by |
+|---|---|---|---|
+| `balance_set` | `(Symbol, account: Address)` | `(old: Option<i128>, new: i128)` | `set_balance` |
+| `balance_adjusted` | `(Symbol, account: Address)` | `(old: i128, new: i128)` | `adjust_balance` (non-zero delta only) |
+| `balance_cleared` | `(Symbol, account: Address)` | `old: i128` | `clear_balance` (when a balance actually existed) |
+
+`balance_set` carries the previous balance as `Option<i128>` (`None` on first
+write, `Some(previous)` on overwrites). `balance_adjusted` is only published
+when `delta != 0`; zero-delta calls are no-ops and produce no event.
+`balance_cleared` is only published when a balance record was actually removed;
+clearing an absent balance is a no-op and produces no event.
 ## Time-lock contract
 
 Source: `contracts/time-lock/src/events.rs` (lock and pause helpers) and

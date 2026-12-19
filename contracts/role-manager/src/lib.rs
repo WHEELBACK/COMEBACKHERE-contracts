@@ -65,7 +65,8 @@ impl RoleManagerContract {
     /// rejects the mutation (`ContractPaused`). Defensive recovery: no
     /// partial state is written when validation fails.
     ///
-    /// Emits: `role_granted`.
+    /// Emits: `role_granted` (topics `(Symbol, account)`, data
+    /// `(admin, account, role)`).
     pub fn grant_role(
         env: Env,
         admin: Address,
@@ -89,8 +90,10 @@ impl RoleManagerContract {
         granted.push_back(role.clone());
         invariants::verify_grants(&env, &granted)?;
         roles::set_stored_roles(&env, &account, &granted);
-        env.events()
-            .publish((Symbol::new(&env, "role_granted"), account), role);
+        env.events().publish(
+            (Symbol::new(&env, "role_granted"), account.clone()),
+            (admin, account, role),
+        );
         Ok(())
     }
 
@@ -101,7 +104,8 @@ impl RoleManagerContract {
     /// role list is rewritten without the role, so a revoked role is cleared
     /// even if the storage contained duplicates.
     ///
-    /// Emits: `role_revoked`.
+    /// Emits: `role_revoked` (topics `(Symbol, account)`, data
+    /// `(admin, account, role)`).
     pub fn revoke_role(
         env: Env,
         admin: Address,
@@ -125,8 +129,10 @@ impl RoleManagerContract {
         }
         invariants::verify_grants(&env, &updated)?;
         roles::set_stored_roles(&env, &account, &updated);
-        env.events()
-            .publish((Symbol::new(&env, "role_revoked"), account), role);
+        env.events().publish(
+            (Symbol::new(&env, "role_revoked"), account.clone()),
+            (admin, account, role),
+        );
         Ok(())
     }
 
@@ -150,9 +156,13 @@ impl RoleManagerContract {
 
     /// Sets the pause flag (admin-only). While paused, `grant_role` and
     /// `revoke_role` are rejected with `ContractPaused`.
+    ///
+    /// Emits: `paused_changed` (topics `(Symbol,)`, data `(admin, paused)`).
     pub fn set_paused(env: Env, admin: Address, paused: bool) -> Result<(), RoleManagerError> {
         roles::require_admin(&env, &admin)?;
         env.storage().instance().set(&DataKey::Paused, &paused);
+        env.events()
+            .publish((Symbol::new(&env, "paused_changed"),), (admin, paused));
         Ok(())
     }
 

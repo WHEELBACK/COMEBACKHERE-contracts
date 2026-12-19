@@ -22,7 +22,11 @@
 //! is used on storage access. Zero-amount operations are explicitly guarded and
 //! return [`StorageLayoutError::ZeroAmount`] rather than panicking.
 
-use soroban_sdk::{contract, contracterror, contractimpl, contracttype, Address, Env};
+use soroban_sdk::{contract, contracterror, contractimpl, contracttype, Address, Env, Symbol};
+
+/// Current storage/ABI schema version for this contract. Bumped on any
+/// backwards-incompatible `DataKey` layout or entrypoint ABI change. (#1121)
+pub const SCHEMA_VERSION: u32 = 1;
 
 /// Storage keys used by the contract.
 ///
@@ -37,6 +41,10 @@ pub enum DataKey {
     Counter,
     /// Per-account balance keyed by address.
     Balance(Address),
+    /// Schema version written once at `initialize` time; read by
+    /// `get_schema_version` (#1121). Identifies the storage/ABI generation
+    /// of this deployed instance.
+    SchemaVersion,
 }
 
 /// Typed errors returned by the contract.
@@ -148,12 +156,16 @@ impl StorageLayoutContract {
     ///
     /// # Invariants
     /// - Sets the counter to `0` and marks the contract initialized.
+    /// - Writes [`SCHEMA_VERSION`] to instance storage under [`DataKey::SchemaVersion`]. (#1121)
     pub fn initialize(env: Env) -> Result<(), StorageLayoutError> {
         if is_initialized(&env) {
             return Err(StorageLayoutError::AlreadyInitialized);
         }
         env.storage().instance().set(&DataKey::Initialized, &true);
         env.storage().instance().set(&DataKey::Counter, &0u64);
+        env.storage()
+            .instance()
+            .set(&DataKey::SchemaVersion, &SCHEMA_VERSION);
         Ok(())
     }
 
@@ -166,13 +178,22 @@ impl StorageLayoutContract {
     /// # Invariants
     /// - The stored balance is non-negative.
     /// - The counter is strictly increasing.
+    ///
+    /// Emits: `balance_set` with topics `(Symbol, account: Address)` and
+    /// data `(old: Option<i128>, new: i128)`. (#1122)
     pub fn set_balance(
         env: Env,
         account: Address,
         balance: i128,
     ) -> Result<(), StorageLayoutError> {
         account.require_auth();
-        write_balance(&env, &account, balance)
+        let old = read_balance(&env, &account);
+        write_balance(&env, &account, balance)?;
+        env.events().publish(
+            (Symbol::new(&env, "balance_set"), account),
+            (old, balance),
+        );
+        Ok(())
     }
 
     /// Read an account's balance.
@@ -203,6 +224,9 @@ impl StorageLayoutContract {
     /// # Invariants
     /// - The resulting balance is non-negative.
     /// - The counter is strictly increasing on any non-zero adjustment.
+    ///
+    /// Emits: `balance_adjusted` with topics `(Symbol, account: Address)` and
+    /// data `(old: i128, new: i128)` on any non-zero write. (#1122)
     pub fn adjust_balance(
         env: Env,
         account: Address,
@@ -224,6 +248,10 @@ impl StorageLayoutContract {
             return Err(StorageLayoutError::InvalidAmount);
         }
         write_balance(&env, &account, updated)?;
+        env.events().publish(
+            (Symbol::new(&env, "balance_adjusted"), account),
+            (current, updated),
+        );
         Ok(updated)
     }
 
@@ -236,6 +264,9 @@ impl StorageLayoutContract {
     ///
     /// # Invariants
     /// - The counter is strictly increasing when a balance is actually removed.
+    ///
+    /// Emits: `balance_cleared` with topics `(Symbol, account: Address)` and
+    /// data `old: i128` when a balance is actually removed. (#1122)
     pub fn clear_balance(env: Env, account: Address) -> Result<(), StorageLayoutError> {
         account.require_auth();
         if !is_initialized(&env) {
@@ -246,12 +277,17 @@ impl StorageLayoutContract {
             // Zero-state guard: nothing to clear.
             return Ok(());
         }
+        let old = read_balance(&env, &account).unwrap_or(0);
         let next_counter = read_counter(&env).saturating_add(1);
         validate_invariants(&env, 0, next_counter)?;
         env.storage().persistent().remove(&key);
         env.storage()
             .instance()
             .set(&DataKey::Counter, &next_counter);
+        env.events().publish(
+            (Symbol::new(&env, "balance_cleared"), account),
+            old,
+        );
         Ok(())
     }
 
@@ -261,6 +297,25 @@ impl StorageLayoutContract {
     /// - The returned value is never less than a previously observed value.
     pub fn get_counter(env: Env) -> u64 {
         read_counter(&env)
+    }
+
+    /// Read the schema version written at `initialize` time. (#1121)
+    ///
+    /// Returns the [`SCHEMA_VERSION`] constant that was current when this
+    /// instance was deployed. Clients can use this to detect incompatible
+    /// storage/ABI generations.
+    ///
+    /// # Errors
+    /// - [`StorageLayoutError::NotInitialized`] if the contract is not initialized.
+    pub fn get_schema_version(env: Env) -> Result<u32, StorageLayoutError> {
+        if !is_initialized(&env) {
+            return Err(StorageLayoutError::NotInitialized);
+        }
+        Ok(env
+            .storage()
+            .instance()
+            .get::<DataKey, u32>(&DataKey::SchemaVersion)
+            .unwrap_or(SCHEMA_VERSION))
     }
 }
 
