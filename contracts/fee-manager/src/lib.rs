@@ -13,7 +13,7 @@ use soroban_sdk::{contract, contractimpl, contracttype, token, Address, Env, Sym
 
 /// Storage keys used by the fee-manager contract.
 ///
-/// Instance-storage keys: `Admin`, `FeeRateBps`, `Paused`.
+/// Instance-storage keys: `Admin`, `FeeRateBps`, `Paused`, `PendingAdmin`.
 /// Persistent-storage keys: `Balance`, `AccumulatedFees`.
 ///
 /// Add new variants at the end only — reordering breaks on-chain state.
@@ -30,6 +30,8 @@ pub enum DataKey {
     Balance(Address, Address),
     /// Total uncollected protocol fees for `token` (persistent).
     AccumulatedFees(Address),
+    /// Staged address for the two-step admin transfer (instance storage).
+    PendingAdmin,
 }
 
 // ── Contract struct ───────────────────────────────────────────────────────────
@@ -299,7 +301,75 @@ impl FeeManagerContract {
             .unwrap_or(0)
     }
 
+    /// Return the current administrator address.
+    pub fn get_admin(env: Env) -> Option<Address> {
+        env.storage().instance().get(&DataKey::Admin)
+    }
+
     // ── Admin operations ──────────────────────────────────────────────────────
+
+    /// Initiate a two-step admin transfer. The pending admin must call
+    /// [`accept_admin`](Self::accept_admin) to complete the handover.
+    ///
+    /// Calling this again before the pending admin accepts fully **supersedes** the
+    /// previous nomination — `PendingAdmin` is a plain overwrite, not a queue.
+    ///
+    /// Not gated behind pause: admin-role management must remain available while
+    /// paused (e.g. to hand control to a recovery admin during an incident).
+    ///
+    /// # Errors
+    /// - [`FeeManagerError::Unauthorized`] if `admin` is not the stored administrator.
+    ///
+    /// # Events
+    /// Publishes `("admin_transfer_initiated",) → new_admin`.
+    pub fn transfer_admin(
+        env: Env,
+        admin: Address,
+        new_admin: Address,
+    ) -> Result<(), FeeManagerError> {
+        require_admin(&env, &admin);
+        env.storage()
+            .instance()
+            .set(&DataKey::PendingAdmin, &new_admin);
+
+        bump_instance_ttl(&env);
+        verify_invariants(&env);
+
+        env.events()
+            .publish((Symbol::new(&env, "admin_transfer_initiated"),), new_admin);
+        Ok(())
+    }
+
+    /// Complete the admin transfer initiated by [`transfer_admin`](Self::transfer_admin).
+    ///
+    /// Must be called by the pending admin. Not gated behind pause.
+    ///
+    /// # Errors
+    /// - [`FeeManagerError::NoPendingAdmin`] if no transfer is outstanding.
+    /// - [`FeeManagerError::Unauthorized`] if `new_admin` is not the pending admin.
+    ///
+    /// # Events
+    /// Publishes `("admin_transferred",) → new_admin`.
+    pub fn accept_admin(env: Env, new_admin: Address) -> Result<(), FeeManagerError> {
+        new_admin.require_auth();
+        let pending: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::PendingAdmin)
+            .ok_or(FeeManagerError::NoPendingAdmin)?;
+        if pending != new_admin {
+            return Err(FeeManagerError::Unauthorized);
+        }
+        env.storage().instance().set(&DataKey::Admin, &new_admin);
+        env.storage().instance().remove(&DataKey::PendingAdmin);
+
+        bump_instance_ttl(&env);
+        verify_invariants(&env);
+
+        env.events()
+            .publish((Symbol::new(&env, "admin_transferred"),), new_admin);
+        Ok(())
+    }
 
     /// Update the fee rate (admin-only).
     ///
