@@ -677,19 +677,24 @@ impl ComplianceContract {
 
     /// Set the jurisdiction code for an address.
     ///
-    /// Stores an ISO country code (e.g., `US`, `EU`, `JP`) per address for
-    /// jurisdiction-based compliance rules. The code is validated for length
-    /// (2-3 characters) and ASCII alphanumeric format. This is purely metadata
-    /// storage; rule logic using jurisdiction data is handled separately.
+    /// Stores a jurisdiction code (e.g., `US`, `EU`, `840`) per address for
+    /// jurisdiction-based compliance rules. This is purely metadata storage;
+    /// rule logic using jurisdiction data is handled separately.
+    ///
+    /// The accepted format is 2 or 3 bytes, each an ASCII uppercase letter
+    /// (`A`-`Z`) or digit (`0`-`9`). Validation is case-sensitive: lowercase
+    /// letters are rejected. The code is checked for shape only, not against
+    /// an ISO registry.
     ///
     /// # Parameters
     /// - `admin`: Current administrator. Must authorize this call.
     /// - `address`: The address to tag with a jurisdiction.
-    /// - `code`: ISO country code (e.g., `Bytes::from_slice(&env, b"US")`).
+    /// - `code`: Jurisdiction code (e.g., `Bytes::from_slice(&env, b"US")`).
     ///
     /// # Errors
     /// - [`ComplianceError::Unauthorized`] if `admin` is not the stored administrator.
-    /// - Panics with `"InvalidJurisdictionCode"` if `code` is not 2-3 ASCII uppercase letters.
+    /// - [`ComplianceError::InvalidJurisdictionCode`] if `code` is not 2-3 bytes of
+    ///   ASCII uppercase letters or digits.
     ///
     /// # Events
     /// Publishes `("jurisdiction_set",) → (address, code)`.

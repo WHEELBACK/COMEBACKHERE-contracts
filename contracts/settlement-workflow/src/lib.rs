@@ -4,8 +4,8 @@
 use compliance_client::ComplianceClient;
 use multisig::{Settlement, SettlementStatus};
 use soroban_sdk::{
-    contract, contractclient, contractimpl, contracttype, token::TokenClient, Address, Env, String,
-    Symbol, Vec,
+    contract, contractclient, contractimpl, contracttype, token::TokenClient, Address, BytesN, Env,
+    String, Symbol, Vec,
 };
 
 pub mod errors;
@@ -102,7 +102,15 @@ pub enum DataKey {
     /// Short reason code recorded by `pause_with_reason`, or absent when the
     /// workflow is not paused with a reason. Cleared by `pause` and `unpause`.
     PauseReason,
+    /// Storage/ABI schema version (`SCHEMA_VERSION`). Written once by the
+    /// constructor and read by `get_schema_version`. See `docs/STORAGE_VERSIONING.md`.
+    SchemaVersion,
 }
+
+/// Storage/ABI schema generation written at construction and reported by
+/// `get_schema_version`. Bump on backwards-incompatible `DataKey` layout or
+/// entrypoint ABI changes.
+pub(crate) const SCHEMA_VERSION: u32 = 1;
 
 /// Reference on-chain implementation of the `SettlementWorkflow` role described in
 /// `ARCHITECTURE.md`: gates `Treasury::execute_settlement` behind
@@ -132,6 +140,9 @@ impl SettlementWorkflowContract {
         env.storage()
             .instance()
             .set(&DataKey::TreasuryId, &treasury_id);
+        env.storage()
+            .instance()
+            .set(&DataKey::SchemaVersion, &SCHEMA_VERSION);
         ttl::extend_instance(&env);
         env.events().publish(
             (Symbol::new(&env, "workflow_initialized"),),
@@ -248,6 +259,16 @@ impl SettlementWorkflowContract {
             .ok_or(WorkflowError::NotConfigured)
     }
 
+    /// Returns the storage/ABI schema version written at construction, so
+    /// upgrade verification can match it against the expected generation.
+    /// Returns `0` only if the constructor never ran (no version recorded).
+    pub fn get_schema_version(env: Env) -> u32 {
+        env.storage()
+            .instance()
+            .get(&DataKey::SchemaVersion)
+            .unwrap_or(0)
+    }
+
     /// Pauses the workflow (admin-only, #616): both `execute_with_compliance*`
     /// entrypoints trap with `ContractPaused` until `unpause` is called.
     /// Clears any reason recorded by a previous `pause_with_reason`.
@@ -344,6 +365,22 @@ impl SettlementWorkflowContract {
     /// entrypoints already do this automatically.
     pub fn extend_ttl(env: Env) {
         ttl::extend_instance(&env);
+    }
+
+    /// Replaces this contract's WASM after authenticating the stored administrator.
+    /// Storage is preserved; schema migration, if a new version needs one, remains
+    /// an explicit follow-up call.
+    /// Emits: `workflow_upgraded` with the administrator address.
+    ///
+    /// Errors: `Unauthorized` if the workflow has not been initialized or the stored
+    /// administrator does not authorize the call.
+    pub fn upgrade(env: Env, new_wasm_hash: BytesN<32>) -> Result<(), TreasuryError> {
+        let admin = Self::get_admin(env.clone())?;
+        Self::require_admin(&env, &admin)?;
+        env.deployer().update_current_contract_wasm(new_wasm_hash);
+        env.events()
+            .publish((Symbol::new(&env, "workflow_upgraded"),), admin);
+        Ok(())
     }
 
     /// Traps with [`TreasuryError::ContractPaused`] while the workflow is paused (#616).
@@ -462,6 +499,8 @@ impl SettlementWorkflowContract {
         Self::require_not_paused(&env);
         let (compliance_id, treasury_id) = Self::pinned_contracts(&env);
         ttl::extend_instance(&env);
+        // Pre-check: a single compliance call for the (single) merchant, made
+        // before the settlement loop. The loop below must never call compliance.
         let compliance = ComplianceClient::new(&env, &compliance_id);
         compliance.require_allowed_for_treasury(&merchant)?;
         let treasury = TreasuryOnlyClient::new(&env, &treasury_id);

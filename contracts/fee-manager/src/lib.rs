@@ -13,7 +13,7 @@ use soroban_sdk::{contract, contractimpl, contracttype, token, Address, Env, Sym
 
 /// Storage keys used by the fee-manager contract.
 ///
-/// Instance-storage keys: `Admin`, `FeeRateBps`, `Paused`.
+/// Instance-storage keys: `Admin`, `FeeRateBps`, `Paused`, `PendingAdmin`.
 /// Persistent-storage keys: `Balance`, `AccumulatedFees`.
 ///
 /// Add new variants at the end only — reordering breaks on-chain state.
@@ -30,6 +30,8 @@ pub enum DataKey {
     Balance(Address, Address),
     /// Total uncollected protocol fees for `token` (persistent).
     AccumulatedFees(Address),
+    /// Staged address for the two-step admin transfer (instance storage).
+    PendingAdmin,
 }
 
 // ── Contract struct ───────────────────────────────────────────────────────────
@@ -136,7 +138,7 @@ impl FeeManagerContract {
     ///
     /// # Errors
     /// - [`FeeManagerError::ContractPaused`] when paused.
-    /// - [`FeeManagerError::ZeroAmount`] if `amount == 0`.
+    /// - [`FeeManagerError::ZeroAmount`] if `amount <= 0`.
     /// - [`FeeManagerError::ArithmeticOverflow`] on overflow.
     ///
     /// # Events
@@ -151,7 +153,9 @@ impl FeeManagerContract {
         from.require_auth();
 
         // Issue #903 — reject zero-amount deposits explicitly.
-        if amount == 0 {
+        // Negative amounts are rejected too: they would produce a negative fee
+        // and drive accumulated fees below zero, enabling overdrawn collection.
+        if amount <= 0 {
             return Err(FeeManagerError::ZeroAmount);
         }
 
@@ -236,7 +240,8 @@ impl FeeManagerContract {
         let fees: i128 = env.storage().persistent().get(&fees_key).unwrap_or(0i128);
 
         // Issue #903 — explicit rejection of zero-balance collect.
-        if fees == 0 {
+        // `<= 0` guards against transferring a negative amount.
+        if fees <= 0 {
             return Err(FeeManagerError::ZeroBalance);
         }
 
@@ -299,7 +304,75 @@ impl FeeManagerContract {
             .unwrap_or(0)
     }
 
+    /// Return the current administrator address.
+    pub fn get_admin(env: Env) -> Option<Address> {
+        env.storage().instance().get(&DataKey::Admin)
+    }
+
     // ── Admin operations ──────────────────────────────────────────────────────
+
+    /// Initiate a two-step admin transfer. The pending admin must call
+    /// [`accept_admin`](Self::accept_admin) to complete the handover.
+    ///
+    /// Calling this again before the pending admin accepts fully **supersedes** the
+    /// previous nomination — `PendingAdmin` is a plain overwrite, not a queue.
+    ///
+    /// Not gated behind pause: admin-role management must remain available while
+    /// paused (e.g. to hand control to a recovery admin during an incident).
+    ///
+    /// # Errors
+    /// - [`FeeManagerError::Unauthorized`] if `admin` is not the stored administrator.
+    ///
+    /// # Events
+    /// Publishes `("admin_transfer_initiated",) → new_admin`.
+    pub fn transfer_admin(
+        env: Env,
+        admin: Address,
+        new_admin: Address,
+    ) -> Result<(), FeeManagerError> {
+        require_admin(&env, &admin);
+        env.storage()
+            .instance()
+            .set(&DataKey::PendingAdmin, &new_admin);
+
+        bump_instance_ttl(&env);
+        verify_invariants(&env);
+
+        env.events()
+            .publish((Symbol::new(&env, "admin_transfer_initiated"),), new_admin);
+        Ok(())
+    }
+
+    /// Complete the admin transfer initiated by [`transfer_admin`](Self::transfer_admin).
+    ///
+    /// Must be called by the pending admin. Not gated behind pause.
+    ///
+    /// # Errors
+    /// - [`FeeManagerError::NoPendingAdmin`] if no transfer is outstanding.
+    /// - [`FeeManagerError::Unauthorized`] if `new_admin` is not the pending admin.
+    ///
+    /// # Events
+    /// Publishes `("admin_transferred",) → new_admin`.
+    pub fn accept_admin(env: Env, new_admin: Address) -> Result<(), FeeManagerError> {
+        new_admin.require_auth();
+        let pending: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::PendingAdmin)
+            .ok_or(FeeManagerError::NoPendingAdmin)?;
+        if pending != new_admin {
+            return Err(FeeManagerError::Unauthorized);
+        }
+        env.storage().instance().set(&DataKey::Admin, &new_admin);
+        env.storage().instance().remove(&DataKey::PendingAdmin);
+
+        bump_instance_ttl(&env);
+        verify_invariants(&env);
+
+        env.events()
+            .publish((Symbol::new(&env, "admin_transferred"),), new_admin);
+        Ok(())
+    }
 
     /// Update the fee rate (admin-only).
     ///
@@ -308,12 +381,17 @@ impl FeeManagerContract {
     /// - [`FeeManagerError::InvalidFeeRate`] if `new_rate > 10_000`.
     ///
     /// # Events
-    /// Publishes `("fee_rate_updated",) → new_rate`.
+    /// Publishes `("fee_rate_updated",) → (old_rate, new_rate)`.
     pub fn update_fee_rate(env: Env, admin: Address, new_rate: u32) -> Result<(), FeeManagerError> {
         require_admin(&env, &admin);
         if new_rate > 10_000 {
             return Err(FeeManagerError::InvalidFeeRate);
         }
+        let old_rate: u32 = env
+            .storage()
+            .instance()
+            .get(&DataKey::FeeRateBps)
+            .unwrap_or(0);
         env.storage()
             .instance()
             .set(&DataKey::FeeRateBps, &new_rate);
@@ -324,8 +402,10 @@ impl FeeManagerContract {
         // Issue #900 — verify invariants after every state mutation.
         verify_invariants(&env);
 
-        env.events()
-            .publish((Symbol::new(&env, "fee_rate_updated"),), new_rate);
+        env.events().publish(
+            (Symbol::new(&env, "fee_rate_updated"),),
+            (old_rate, new_rate),
+        );
         Ok(())
     }
 

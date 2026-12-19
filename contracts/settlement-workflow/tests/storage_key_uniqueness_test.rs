@@ -47,6 +47,8 @@ fn every_variant_serializes_uniquely() {
         ("EmergencyPausedAt", xdr(&env, DataKey::EmergencyPausedAt)),
         ("Admin", xdr(&env, DataKey::Admin)),
         ("PendingAdmin", xdr(&env, DataKey::PendingAdmin)),
+        ("AlreadyPaused", xdr(&env, DataKey::AlreadyPaused)),
         ("Paused", xdr(&env, DataKey::Paused)),
+        ("SchemaVersion", xdr(&env, DataKey::SchemaVersion)),
     ]);
 }

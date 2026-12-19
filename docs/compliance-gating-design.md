@@ -30,8 +30,8 @@ configured tier limit is enforced on-chain only along paths that call
 `is_allowed_for_amount`, and is not a universal cap for every protocol flow.
 
 An admin may also attach an optional jurisdiction tag to an address. The
-contract accepts 2- or 3-byte codes made of ASCII uppercase letters or digits,
-such as `US`, `EU`, or `840`, and stores them as bytes. This validates the code's
+contract accepts 2- or 3-byte codes made of ASCII uppercase letters or digits
+(lowercase is rejected), such as `US`, `EU`, or `840`, and stores them as bytes. This validates the code's
 shape, not membership in an ISO registry. Jurisdiction is metadata today: the
 contract does not apply jurisdiction-specific rules or include the tag in
 allow/deny or amount-limit checks.

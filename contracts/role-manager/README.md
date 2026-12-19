@@ -13,6 +13,7 @@ instead of every contract maintaining its own divergent role map.
 | Key | Durability | Value | Purpose |
 |---|---|---|---|
 | `Admin` | instance | `Address` | Administrator allowed to grant/revoke roles |
+| `PendingAdmin` | instance | `Address` | Nominee for a two-step admin transfer; absent when none is outstanding |
 | `RoleMember(Role, Address)` | persistent | `bool` | Role membership; absent means not held |
 | `Budget(Role, Address)` | persistent | `i128` | Non-negative action budget; absent means zero |
 
@@ -56,6 +57,9 @@ cannot be spent through a different role.
 | `initialize(admin)` | self-auth of `admin` | One-shot; also grants `Admin` to `admin` |
 | `grant_role(admin, role, member)` | admin | Writes `true` under `RoleMember(role, member)` |
 | `revoke_role(admin, role, member)` | admin | Writes `false`; revocation is explicit and queryable |
+| `transfer_admin(admin, new_admin)` | admin | Stages `new_admin` as pending; a second call supersedes the first. Not gated by pause |
+| `accept_admin(new_admin)` | self-auth of `new_admin` | Completes the handover and clears the pending nominee. Fails with `NoPendingAdmin` or `Unauthorized`. Not gated by pause |
+| `get_pending_admin()` | permissionless read | Returns the pending nominee, or `None` |
 | `has_role(role, member)` | permissionless read | Returns `false` for absent and revoked memberships |
 | `require_role(caller, role)` | self-auth of `caller` | Fails with `RoleNotAssigned` when the role is absent |
 | `get_budget(role, member)` | permissionless read | Returns `0` for a missing or exhausted budget |
