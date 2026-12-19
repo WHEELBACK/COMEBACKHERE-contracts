@@ -268,9 +268,10 @@ call `is_allowed_for_amount`; it is not a protocol-wide cap by virtue of being
 configured.
 
 Jurisdictions are optional per-address tags set by the admin and read as
-`Bytes`. A code must contain 2 or 3 ASCII uppercase letters or digits (for
-example, `US`, `EU`, or `840`). This is a format check, not validation against
-an ISO registry. The contract stores and returns the tag but does not evaluate
+`Bytes`. A code must be 2 or 3 bytes, each an ASCII uppercase letter (`A`-`Z`) or
+digit (`0`-`9`) (for example, `US`, `EU`, or `840`). Validation is
+case-sensitive, so `us` is rejected with `InvalidJurisdictionCode`. This is a
+format check, not validation against an ISO registry. The contract stores and returns the tag but does not evaluate
 jurisdiction rules or use it in allow/deny or amount-limit decisions.
 
 ## Operator guide

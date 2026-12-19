@@ -1,7 +1,7 @@
 use crate::events;
 use crate::events::{
     GraceWindowUpdatedEvent, InvoiceExpiryExtendedEvent, MaxOpenInvoicesUpdatedEvent,
-    MerchantMaxOpenInvoicesUpdatedEvent,
+    MerchantMaxOpenInvoicesUpdatedEvent, RefundWindowUpdatedEvent,
 };
 use crate::invoice::{INVOICE_TTL_EXTEND_TO, INVOICE_TTL_THRESHOLD};
 use crate::refund::{configured_network_fee, MAX_REFUND_NETWORK_FEE};
@@ -103,7 +103,7 @@ impl InvoiceContract {
 
     /// Set a per-merchant override of the open-invoice cap. Pass `None` to clear
     /// the override, falling back to the global cap. Admin-only.
-    /// Emits `merchant_max_open_updated`.
+    /// Emits `merchant_max_open_updated` with merchant, old limit, and new limit (#1145).
     pub fn set_merchant_max_open_invoices(
         env: Env,
         admin: Address,
@@ -113,6 +113,7 @@ impl InvoiceContract {
         // #879: admin or `InvoiceRole::ConfigManager`.
         require_role(&env, &admin, InvoiceRole::ConfigManager)?;
         let key = DataKey::MerchantMaxOpenInvoices(merchant.clone());
+        let old_limit: Option<u32> = env.storage().persistent().get(&key);
         match limit {
             Some(limit) => env.storage().persistent().set(&key, &limit),
             None => env.storage().persistent().remove(&key),
@@ -121,6 +122,7 @@ impl InvoiceContract {
             &env,
             &MerchantMaxOpenInvoicesUpdatedEvent {
                 merchant,
+                old_limit,
                 new_limit: limit,
             },
         );
@@ -173,14 +175,28 @@ impl InvoiceContract {
     /// Set the refund window: how many seconds after `paid_at` a payer may
     /// call `request_refund`. Pass `0` to remove the limit (current behaviour:
     /// refunds accepted at any time after payment, giving merchants indefinite
-    /// exposure).
+    /// exposure). Zero is treated as "no limit" and is accepted without error.
+    ///
+    /// Emits `refund_window_updated` with old and new values (#1144).
     ///
     /// Callable by the admin or an `InvoiceRole::ConfigManager` (#879).
     pub fn set_refund_window(env: Env, admin: Address, seconds: u64) -> Result<(), InvoiceError> {
         require_role(&env, &admin, InvoiceRole::ConfigManager)?;
+        let old_seconds: u64 = env
+            .storage()
+            .instance()
+            .get(&DataKey::RefundWindow)
+            .unwrap_or(0u64);
         env.storage()
             .instance()
             .set(&DataKey::RefundWindow, &seconds);
+        events::refund_window_updated(
+            &env,
+            &RefundWindowUpdatedEvent {
+                old_seconds,
+                new_seconds: seconds,
+            },
+        );
         Ok(())
     }
 
