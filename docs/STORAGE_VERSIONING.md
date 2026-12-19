@@ -73,7 +73,7 @@ uniqueness tests are per-contract and why no global key registry is needed.
 | Invoice (escrow + refund records) | `invoice::DataKey` | `contracts/invoice/src/invoice.rs` | 14 |
 | Treasury (escrow, settlements, signers, roles) | `multisig::DataKey` (re-exported as `treasury::DataKey`) | `crates/multisig/src/lib.rs` | 27 |
 | Compliance (allowlist/blocklist) | `compliance::DataKey` | `contracts/compliance/src/lib.rs` | 22 |
-| Settlement workflow (orchestrator) | `settlement_workflow::DataKey` | `contracts/settlement-workflow/src/lib.rs` | 3 |
+| Settlement workflow (orchestrator) | `settlement_workflow::DataKey` | `contracts/settlement-workflow/src/lib.rs` | 11 |
 | Storage layout (slot metadata, layout registry) | `storage_layout::DataKey` | `contracts/storage-layout/src/lib.rs` | 6 |
 
 ### Storage-layout invariants (#961, #963, #966)
@@ -173,6 +173,21 @@ contract's `get_schema_version` entrypoint.
   per-call counter and does not change as state is written.
 - The key is an appended variant, so no existing variant was renumbered,
   reordered or repurposed and previously stored data keeps its meaning.
+
+### Schema version key — settlement workflow
+
+The settlement workflow exposes the same `get_schema_version` entrypoint as
+compliance and treasury, so upgrade verification uses one pattern across
+contracts.
+
+- `DataKey::SchemaVersion` — an instance-storage key holding a `u32`, written
+  once by the workflow's constructor (`__constructor`, the workflow's equivalent
+  of `initialize`) and never mutated afterwards.
+- **Current version: `1`** (`SCHEMA_VERSION` in `contracts/settlement-workflow/src/lib.rs`).
+- `get_schema_version` returns the stored `u32`, or `0` if no version was
+  recorded (the constructor never ran).
+- The key is an appended variant, so no existing variant was renumbered,
+  reordered or repurposed.
 
 ## Change procedure
 

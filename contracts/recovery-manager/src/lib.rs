@@ -2,6 +2,25 @@
 
 use soroban_sdk::{contract, contracterror, contractimpl, contracttype, Address, Env};
 
+/// Remaining-ledger threshold below which a `Balance` entry's TTL is extended
+/// (~30 days at 5s/ledger).
+pub const BALANCE_TTL_THRESHOLD: u32 = 518_400;
+
+/// Ledger count a `Balance` entry's TTL is extended to once bumped
+/// (~60 days at 5s/ledger).
+pub const BALANCE_TTL_EXTEND_TO: u32 = 1_036_800;
+
+/// Extends the TTL of `Balance(account)` if the entry exists. A no-op for
+/// missing entries, since `extend_ttl` panics on keys that were never written.
+fn bump_balance_ttl(env: &Env, account: &Address) {
+    let key = DataKey::Balance(account.clone());
+    if env.storage().persistent().has(&key) {
+        env.storage()
+            .persistent()
+            .extend_ttl(&key, BALANCE_TTL_THRESHOLD, BALANCE_TTL_EXTEND_TO);
+    }
+}
+
 /// Error codes returned by the recovery-manager contract.
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
@@ -56,15 +75,19 @@ impl RecoveryManager {
             .checked_add(amount)
             .ok_or(RecoveryError::ArithmeticOverflow)?;
         env.storage().persistent().set(&key, &updated);
+        bump_balance_ttl(&env, &from);
         Ok(updated)
     }
 
     /// Get the balance of an account.
     pub fn balance(env: Env, account: Address) -> i128 {
-        env.storage()
+        let balance = env
+            .storage()
             .persistent()
-            .get(&DataKey::Balance(account))
-            .unwrap_or(0)
+            .get(&DataKey::Balance(account.clone()))
+            .unwrap_or(0);
+        bump_balance_ttl(&env, &account);
+        balance
     }
 
     /// Get the total amount recovered across all settlements.
@@ -111,6 +134,7 @@ impl RecoveryManager {
             .ok_or(RecoveryError::ArithmeticOverflow)?;
 
         env.storage().persistent().set(&key, &remaining);
+        bump_balance_ttl(&env, &account);
         env.storage()
             .instance()
             .set(&DataKey::TotalRecovered, &new_total);

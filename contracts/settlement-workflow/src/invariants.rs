@@ -16,6 +16,12 @@
 //!    bounded, no duplicates, never the workflow).
 //! 5. An active emergency pause implies a configured target set, and its
 //!    recorded timestamp is never in the future.
+//!
+//! Not checked here, by design: the pinned `ComplianceId` / `TreasuryId` values
+//! are write-once. Only `__constructor` writes those keys, and no public
+//! entrypoint re-writes them, so there is no stored baseline to compare against
+//! and no `AlreadyInitialized` path exists. Every execution path reads them via
+//! `checked_pinned_contracts`, which re-applies invariant 2 at call time.
 
 use soroban_sdk::{Address, Env, Vec};
 

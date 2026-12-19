@@ -28,6 +28,7 @@ This document describes the protocol-level design of the three COMEBACKHERE smar
 | **Invoice** | `contracts/invoice` | Invoice state machine and escrow lifecycle |
 | **Treasury** | `contracts/treasury` | 2-of-3 multi-sig settlement approval and token transfer |
 | **Compliance** | `contracts/compliance` | Admin-managed allow/block list for addresses |
+| **Access Control** | `contracts/access-control` | Role registry with per-role admin accounts; role assertions for other contracts. See [its README](contracts/access-control/README.md) |
 
 ---
 
@@ -124,7 +125,7 @@ sequenceDiagram
 | `Blocked(Address)` | Persistent | `bool` | Whether an address is blocked (overrides allow) |
 | `AllowedUntil(Address)` | Persistent | `u64` | Optional expiry timestamp for a temporary allow |
 | `Tier(Address)` | Persistent | `u32` | Compliance tier set via `allow_address_with_tier`; `0` (basic KYC) if unset. Metadata only — not consulted by `is_allowed` |
-| `Jurisdiction(Address)` | Persistent | `Symbol` | Optional jurisdiction code (e.g. ISO 3166 alpha-2) set via `set_jurisdiction`. Metadata only — not consulted by `is_allowed` |
+| `Jurisdiction(Address)` | Persistent | `Bytes` | Optional jurisdiction code (2–3 uppercase ASCII letters or digits, e.g. `US`, `840`) set via `set_jurisdiction`. Format-checked only, not an ISO registry lookup. Metadata only — not consulted by `is_allowed` |
 
 ## Error-Code Ranges per Contract
 

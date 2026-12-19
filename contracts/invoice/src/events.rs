@@ -192,18 +192,34 @@ pub fn max_open_invoices_updated(env: &Env, event: &MaxOpenInvoicesUpdatedEvent)
     );
 }
 
-/// Emitted when the admin sets or clears a per-merchant open-invoice cap (#715).
+/// Emitted when the admin sets or clears a per-merchant open-invoice cap (#715, #1145).
 /// `new_limit` is `None` when the override was cleared.
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MerchantMaxOpenInvoicesUpdatedEvent {
     pub merchant: Address,
+    pub old_limit: Option<u32>,
     pub new_limit: Option<u32>,
 }
 
 pub fn merchant_max_open_invoices_updated(env: &Env, event: &MerchantMaxOpenInvoicesUpdatedEvent) {
     env.events().publish(
         (Symbol::new(env, "merchant_max_open_updated"),),
+        event.clone(),
+    );
+}
+
+/// Emitted when the admin changes the refund window (#1144).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RefundWindowUpdatedEvent {
+    pub old_seconds: u64,
+    pub new_seconds: u64,
+}
+
+pub fn refund_window_updated(env: &Env, event: &RefundWindowUpdatedEvent) {
+    env.events().publish(
+        (Symbol::new(env, "refund_window_updated"),),
         event.clone(),
     );
 }
@@ -314,7 +330,7 @@ pub struct RefundNetworkFeeUpdatedEvent {
 pub fn refund_network_fee_updated(env: &Env, old_fee: i128, new_fee: i128) {
     env.events().publish(
         (Symbol::new(env, "refund_network_fee_updated"),),
-        RefundNetworkFeeUpdatedEvent { old_fee, new_fee },
+        (old_fee, new_fee),
     );
 }
 
