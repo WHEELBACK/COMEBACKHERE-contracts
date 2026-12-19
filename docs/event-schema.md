@@ -57,6 +57,9 @@ all entrypoints in `contracts/invoice/src/entrypoints/` call through these helpe
 | `refund_processed` | `(Symbol, id: u64)` | `RefundProcessedEvent` | `process_refund` |
 | `grace_window_updated` | `(Symbol,)` | `GraceWindowUpdatedEvent` | `set_grace_window` |
 | `max_open_invoices_updated` | `(Symbol,)` | `MaxOpenInvoicesUpdatedEvent` | `set_max_open_invoices` |
+| `merchant_max_open_updated` | `(Symbol,)` | `MerchantMaxOpenInvoicesUpdatedEvent` | `set_merchant_max_open_invoices` |
+| `refund_window_updated` | `(Symbol,)` | `RefundWindowUpdatedEvent` | `set_refund_window` |
+| `invoice_transferred` | `(Symbol, id: u64)` | `InvoiceTransferredEvent` | `transfer_invoice` |
 
 **`Invoice`** (`contracts/invoice/src/invoice.rs`):
 `id: u64`, `merchant: Address`, `amount_usdc: i128`, `gross_usdc: i128`,
@@ -98,6 +101,26 @@ Emitted by `set_max_open_invoices` each time the admin changes the per-merchant
 open-invoice cap. A `new_limit` of `0` means the limit is disabled (default). Like
 `GraceWindowUpdatedEvent`, both old and new values are included so indexers can
 track parameter history without a separate state read.
+
+**`MerchantMaxOpenInvoicesUpdatedEvent`** (#1145): `merchant: Address`, `old_limit: Option<u32>`, `new_limit: Option<u32>`.
+
+Emitted by `set_merchant_max_open_invoices` each time the admin sets, changes, or
+clears a per-merchant open-invoice cap override. `old_limit` is `None` when no
+override existed before the call; `new_limit` is `None` when the override was
+cleared (falling back to the global cap). Both old and new values are included so
+indexers can reconstruct the full override history without an additional state read.
+
+**`RefundWindowUpdatedEvent`** (#1144): `old_seconds: u64`, `new_seconds: u64`.
+
+Emitted by `set_refund_window` on every successful call. A `new_seconds` of `0`
+means the refund window is disabled (refunds accepted at any time after payment).
+Both old and new values are included for audit-trail completeness.
+
+**`InvoiceTransferredEvent`** (#1147): `id: u64`, `from: Address`, `to: Address`.
+
+Emitted by `transfer_invoice` after the payer field is updated. `from` is the
+previous payer; `to` is the new payer. The invoice `id` also appears as the second
+topic for server-side filtering.
 
 ### Reconstructing invoice status history
 
@@ -150,7 +173,9 @@ each emits an event on every successful call to keep the audit trail complete:
 - `jurisdiction_set` — data `(address: Address, code: Bytes)`. Emitted whenever an
   admin assigns or overwrites the jurisdiction code for `address`. The `code` is the
   raw jurisdiction bytes as stored; the latest `jurisdiction_set` for a given
-  `address` is the effective jurisdiction.
+  `address` is the effective jurisdiction. Codes are 2 or 3 bytes of ASCII
+  uppercase letters or digits (`A`-`Z`, `0`-`9`); lowercase codes are rejected with
+  `InvalidJurisdictionCode`, so every emitted `code` matches that format.
 
 Both events are contract-wide (no second topic), so indexers must decode the data
 payload to key by `tier` or `address` respectively.
@@ -171,6 +196,7 @@ Source: `contracts/settlement-workflow/src/lib.rs`.
 | `emergency_pause_configured` | `(Symbol,)` | `(Address, Vec<Address>)` — `(admin, targets)` | `initialize_emergency_pause` |
 | `emergency_pause_completed` | `(Symbol,)` | `(Address, Vec<Address>)` — `(admin, paused)` | `emergency_pause_all` |
 | `emergency_pause_resumed` | `(Symbol,)` | `Vec<Address>` — `(resumed)` | `resume_all` |
+| `workflow_upgraded` | `(Symbol,)` | `Address` (admin) | `upgrade` |
 
 ### Emergency pause coordination (#73)
 
