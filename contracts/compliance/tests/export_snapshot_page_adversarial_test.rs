@@ -336,3 +336,145 @@ fn sequential_scan_with_mid_export_write_produces_no_duplicates_and_no_gaps() {
         all_expected.len()
     );
 }
+
+// ── Cursor arithmetic overflow tests (#1087) ─────────────────────────────────
+//
+// `start + limit` is computed internally when slicing the AddressIndex. These
+// tests pin down the behaviour at the edges of the u64 range so that the
+// arithmetic is checked/saturating rather than wrapping or panicking.
+
+#[test]
+fn page_with_start_u64_max_and_zero_limit_returns_empty() {
+    let (env, admin, client) = setup();
+    fill_index_to_cap(&env, &admin, &client);
+
+    let page = client.export_snapshot_page(&admin, &u64::MAX, &0, &None);
+    assert_eq!(page.len(), 0);
+}
+
+#[test]
+fn page_with_start_u64_max_and_limit_u64_max_returns_empty_not_panic() {
+    let (env, admin, client) = setup();
+    fill_index_to_cap(&env, &admin, &client);
+
+    // start + limit would overflow u64 if computed naively.
+    let page = client.export_snapshot_page(&admin, &u64::MAX, &u64::MAX, &None);
+    assert_eq!(page.len(), 0);
+
+    // Deterministic: repeating the call yields the same empty result.
+    let again = client.export_snapshot_page(&admin, &u64::MAX, &u64::MAX, &None);
+    assert_eq!(again.len(), 0);
+}
+
+#[test]
+fn page_with_near_max_start_and_large_limit_returns_empty_not_panic() {
+    let (env, admin, client) = setup();
+    fill_index_to_cap(&env, &admin, &client);
+
+    for start in [u64::MAX - 1, u64::MAX - 2, u64::MAX / 2, (CAP as u64) + 1] {
+        let page = client.export_snapshot_page(&admin, &start, &u64::MAX, &None);
+        assert_eq!(
+            page.len(),
+            0,
+            "start={start} with limit=u64::MAX should return an empty page"
+        );
+    }
+}
+
+#[test]
+fn page_with_start_zero_and_limit_u64_max_returns_whole_index() {
+    let (env, admin, client) = setup();
+    let tracked = fill_index_to_cap(&env, &admin, &client);
+
+    let page = client.export_snapshot_page(&admin, &0, &u64::MAX, &None);
+    assert_eq!(page.len() as u32, CAP);
+    for (i, (addr, state)) in page.iter().enumerate() {
+        assert_eq!(addr, tracked[i]);
+        assert_eq!(state, AddressState::Allowed);
+    }
+}
+
+#[test]
+fn page_with_start_near_end_and_limit_u64_max_is_deterministic() {
+    let (env, admin, client) = setup();
+    let tracked = fill_index_to_cap(&env, &admin, &client);
+
+    let start = (CAP - 1) as u64;
+    let first = client.export_snapshot_page(&admin, &start, &u64::MAX, &None);
+    let second = client.export_snapshot_page(&admin, &start, &u64::MAX, &None);
+
+    assert_eq!(first.len(), 1);
+    assert_eq!(second.len(), 1);
+    assert_eq!(first.get(0).unwrap().0, tracked[CAP as usize - 1]);
+    assert_eq!(second.get(0).unwrap().0, tracked[CAP as usize - 1]);
+}
+
+#[test]
+fn export_snapshot_with_u64_max_start_returns_empty_not_panic() {
+    let (env, admin, client) = setup();
+    fill_index_to_cap(&env, &admin, &client);
+
+    let snapshot = client.export_snapshot(&admin, &u64::MAX, &10);
+    assert_eq!(snapshot.len(), 0);
+
+    let snapshot_max_limit = client.export_snapshot(&admin, &u64::MAX, &u64::MAX);
+    assert_eq!(snapshot_max_limit.len(), 0);
+}
+
+#[test]
+fn export_snapshot_with_near_max_start_returns_empty_not_panic() {
+    let (env, admin, client) = setup();
+    fill_index_to_cap(&env, &admin, &client);
+
+    for start in [u64::MAX - 1, u64::MAX / 2, (CAP as u64) + 1] {
+        let snapshot = client.export_snapshot(&admin, &start, &u64::MAX);
+        assert_eq!(
+            snapshot.len(),
+            0,
+            "export_snapshot(start={start}, limit=u64::MAX) should be empty"
+        );
+    }
+}
+
+#[test]
+fn export_snapshot_with_zero_limit_returns_empty_regardless_of_start() {
+    let (env, admin, client) = setup();
+    fill_index_to_cap(&env, &admin, &client);
+
+    assert_eq!(client.export_snapshot(&admin, &0, &0).len(), 0);
+    assert_eq!(
+        client
+            .export_snapshot(&admin, &((CAP - 1) as u64), &0)
+            .len(),
+        0
+    );
+    assert_eq!(client.export_snapshot(&admin, &u64::MAX, &0).len(), 0);
+}
+
+#[test]
+fn export_snapshot_with_limit_above_remaining_returns_bounded_suffix() {
+    let (env, admin, client) = setup();
+    let tracked = fill_index_to_cap(&env, &admin, &client);
+
+    let start = (CAP - 3) as u64;
+    let snapshot = client.export_snapshot(&admin, &start, &u64::MAX);
+
+    assert_eq!(snapshot.len(), 3);
+    for (i, (addr, state)) in snapshot.iter().enumerate() {
+        assert_eq!(addr, tracked[CAP as usize - 3 + i]);
+        assert_eq!(state, AddressState::Allowed);
+    }
+}
+
+#[test]
+fn export_snapshot_with_start_zero_and_limit_u64_max_returns_whole_index() {
+    let (env, admin, client) = setup();
+    let tracked = fill_index_to_cap(&env, &admin, &client);
+
+    let snapshot = client.export_snapshot(&admin, &0, &u64::MAX);
+    assert_eq!(snapshot.len() as u32, CAP);
+    for (i, (addr, state)) in snapshot.iter().enumerate() {
+        assert_eq!(addr, tracked[i]);
+        assert_eq!(state, AddressState::Allowed);
+    }
+}

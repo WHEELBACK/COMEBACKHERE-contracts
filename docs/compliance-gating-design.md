@@ -56,6 +56,35 @@ The design is built around four practical requirements:
    - The design preserves a clear administrative authority model: admin mutations are explicit, while read-only checks remain permissionless.
    - The contract can still block addresses while paused for emergency remediation, while allowing reads to continue, which keeps the system responsive in crisis conditions without making the security model fuzzy.
 
+### Pause policy for mutating entrypoints
+
+When the compliance contract is paused, the policy is deliberately narrow: the
+only mutating entrypoints that remain callable are the ones needed to stop
+value from flowing to a bad actor during an incident. Everything else is
+rejected with the contract's paused error, and all read paths
+(`is_allowed`, `is_allowed_for_amount`, tier and jurisdiction getters) stay
+permissionless.
+
+The emergency exemption applies to both single and batch blocking:
+
+- `block_address` is allowed while paused (admin only).
+- `bulk_block_addresses` is allowed while paused (admin only), and follows the
+  same emergency-policy exemption as `block_address`. This is intentional: the
+  batch path is the same remediation action applied to many addresses, and
+  forcing an operator to unpause the contract to block a list of addresses
+  would reopen the very window the pause exists to close. The batch path is
+  therefore not a divergence from the documented policy; it is the documented
+  policy applied to a batch.
+- `allow_address`, `clear_address`, `revoke_allow`, `set_operator`,
+  `transfer_admin`, and `sweep_expired` are rejected while paused. None of
+  them is required to stop a flow, and each can wait until the contract is
+  unpaused.
+
+Operator (non-admin) callers are rejected on every mutating entrypoint
+regardless of pause state; the pause exemption never widens who may call a
+function, only whether an authorized admin may call it while paused.
+=======
+
 This is not accidental. It is the actual operational philosophy encoded in the contract: an explicit, admin-managed set of allow/block decisions under protocol control.
 
 ## 3. Comparison to common alternatives
