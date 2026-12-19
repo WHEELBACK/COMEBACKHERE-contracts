@@ -458,6 +458,27 @@ delay setter after bounds validation. Existing proposals keep their timestamps.
 
 ---
 
+## Access Control contract
+
+Source: `contracts/access-control/src/lib.rs`.
+
+| Event | Topics | Data type | Emitted by |
+|---|---|---|---|
+| `role_granted` | `(Symbol,)` | `(role: Symbol, account: Address)` | `grant_role` |
+| `role_revoked` | `(Symbol,)` | `(role: Symbol, account: Address)` | `revoke_role` |
+| `role_renounced` | `(Symbol,)` | `(role: Symbol, account: Address)` | `renounce_role` |
+| `role_admin_set` | `(Symbol,)` | `(role: Symbol, admin_role: Symbol)` | `set_role_admin` |
+| `role_admin_account_set` | `(Symbol,)` | `(role: Symbol, admin: Address)` | `set_role_admin_account` |
+
+Events are published only after the state change succeeds. A failed call (unauthorized,
+invalid role, already granted, not granted, etc.) panics and emits no event.
+
+`role_granted`, `role_revoked`, and `role_renounced` are contract-wide (no second topic), so
+indexers must decode the data payload to key by `role` or `account`. The latest
+`role_granted`/`role_revoked`/`role_renounced` for a given `(role, account)` pair reflects
+whether that account holds the role; `role_renounced` is the self-service counterpart of
+`role_revoked`. `role_admin_set` and `role_admin_account_set` record changes to who administers
+a role, and carry the same meaning as the `(role, ...)` pairs in the data payload.
 ## Storage Layout contract
 
 Source: `contracts/storage-layout/src/lib.rs`. (#1122)
