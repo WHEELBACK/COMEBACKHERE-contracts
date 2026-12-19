@@ -397,6 +397,11 @@ upgrade. Storage and the schema marker are preserved. After deploying compatible
 code, use the existing admin-authenticated `migrate(admin)` flow if that version
 requires migration; an upgrade does not run it automatically.
 
+The supported schema range is stored version `1` → `2` (`CURRENT_SCHEMA_VERSION`).
+Any other stored version makes `migrate` return `UnexpectedSchemaVersion`. For the
+CLI sequence, error handling, and the pinned Stellar CLI version, see
+[Section 4 of the upgrade guide](../../docs/upgrade-guide.md#4-compliance-schema-migration-walkthrough).
+
 ## Operator pagination
 
 `get_operators_page(start: u32, limit: u32) -> Vec<Address>` is a public read.
