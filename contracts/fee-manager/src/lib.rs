@@ -138,7 +138,7 @@ impl FeeManagerContract {
     ///
     /// # Errors
     /// - [`FeeManagerError::ContractPaused`] when paused.
-    /// - [`FeeManagerError::ZeroAmount`] if `amount == 0`.
+    /// - [`FeeManagerError::ZeroAmount`] if `amount <= 0`.
     /// - [`FeeManagerError::ArithmeticOverflow`] on overflow.
     ///
     /// # Events
@@ -153,7 +153,9 @@ impl FeeManagerContract {
         from.require_auth();
 
         // Issue #903 — reject zero-amount deposits explicitly.
-        if amount == 0 {
+        // Negative amounts are rejected too: they would produce a negative fee
+        // and drive accumulated fees below zero, enabling overdrawn collection.
+        if amount <= 0 {
             return Err(FeeManagerError::ZeroAmount);
         }
 
@@ -238,7 +240,8 @@ impl FeeManagerContract {
         let fees: i128 = env.storage().persistent().get(&fees_key).unwrap_or(0i128);
 
         // Issue #903 — explicit rejection of zero-balance collect.
-        if fees == 0 {
+        // `<= 0` guards against transferring a negative amount.
+        if fees <= 0 {
             return Err(FeeManagerError::ZeroBalance);
         }
 
