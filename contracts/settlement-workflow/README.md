@@ -189,6 +189,13 @@ stellar contract invoke \
   --merchant $MERCHANT
 ```
 
+## Upgrades
+
+`upgrade(new_wasm_hash: BytesN<32>)` requires the stored administrator's authorization
+and replaces the current contract WASM in place. It emits `("workflow_upgraded",)` with
+the administrator address as data. An uninitialized contract returns `Unauthorized`.
+Storage is preserved; an upgrade does not run any schema migration automatically.
+
 ## Running the tests
 
 The integration tests stand up real `ComplianceContract` and

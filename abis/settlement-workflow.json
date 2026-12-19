@@ -19,6 +19,7 @@
     "resume_all",
     "transfer_admin",
     "unpause",
+    "upgrade",
     "verify_invariants"
   ],
   "events": [
@@ -31,6 +32,7 @@
     "settlement_workflow_paused",
     "settlement_workflow_unpaused",
     "workflow_batch_completed",
-    "workflow_initialized"
+    "workflow_initialized",
+    "workflow_upgraded"
   ]
 }
