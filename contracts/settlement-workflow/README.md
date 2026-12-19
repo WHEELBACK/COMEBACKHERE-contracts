@@ -136,6 +136,36 @@ stellar contract invoke \
   --weight 1
 ```
 
+## Reentrancy behaviour
+
+`execute_with_compliance*` makes an external call (`Compliance::is_allowed`)
+*before* its own treasury call. The pinned compliance contract is therefore
+trusted code that runs mid-invocation, and the expected behaviour when it calls
+back into the protocol is:
+
+| Path | Re-entry target | Outcome |
+|------|-----------------|---------|
+| `execute_with_compliance` | `Treasury::execute_settlement` for the same ID | The nested call pays out and sets `Executed`. The outer call's `execute_settlement` then fails with `AlreadyExecuted`, which is not caught, so the **whole invocation reverts**, including the nested payout and its events. Net effect: the merchant is paid at most once, and the caller gets an error. |
+| `execute_with_compliance` | `execute_with_compliance` on this workflow | The nested invocation completes, but the outer one then reverts with `AlreadyExecuted` for the same reason. Nothing persists. |
+| `execute_with_compliance_batch` | `Treasury::execute_settlement` for IDs in the batch | The nested call executes those IDs. The outer loop treats `AlreadyExecuted` as a silent skip, so it does **not** list them in the returned `Vec` and does **not** count them in `workflow_batch_completed`. Each ID is still paid exactly once. |
+
+Known limitation: in the batch case, a re-entered ID that was executed directly
+through treasury emits `settlement_executed` from treasury but no
+`settlement_workflow_executed`. Indexers that rely on the workflow event alone
+will miss it. Treat a missing workflow event for a batch ID as a signal to check
+treasury directly.
+
+These results come from reading the code paths and have not been verified by a
+test run. Add a re-entry test before relying on them.
+
+No re-entry path can double-apply a payout. Treasury's status check blocks a
+second execution, and any failure rolls back the whole invocation. A compromised
+compliance contract can deny service (every settlement reverts). It can also
+pay out pending settlements early, through the batch path, but only to merchants
+its own verdict approves, and each payout still passes treasury's threshold,
+allowlist and tier checks. Treasury's own token-callback reentrancy is covered by
+`contracts/treasury/tests/reentrancy_suite/`.
+
 ## Storage
 
 | Key | Type | Scope | Meaning |
