@@ -183,3 +183,111 @@ fn never_blocked_address_has_no_reason() {
 
     assert_eq!(client.get_block_reason(&subject), None);
 }
+
+// ---------------------------------------------------------------------------
+// Lifecycle coverage for get_block_reason (#1085)
+// ---------------------------------------------------------------------------
+
+/// Permanent block: get_block_reason returns exactly Some(reason) and the
+/// address stays blocked.
+#[test]
+fn permanent_block_returns_some_reason() {
+    let env = Env::default();
+    let (client, admin) = setup(&env);
+    let subject = Address::generate(&env);
+
+    client.block_address(&admin, &subject, &Some(BlockReason::CourtOrder));
+
+    assert_eq!(
+        client.get_block_reason(&subject),
+        Some(BlockReason::CourtOrder)
+    );
+    assert!(!client.is_allowed(&subject));
+}
+
+/// Timed block: while the block is active, get_block_reason returns the stored
+/// reason and the address is not allowed.
+#[test]
+fn timed_block_returns_some_reason_while_active() {
+    let env = Env::default();
+    let (client, admin) = setup(&env);
+    let subject = Address::generate(&env);
+
+    env.ledger().set_timestamp(1_000);
+    let unblock_at: u64 = 5_000;
+    client.block_address_until(&admin, &subject, &unblock_at, &Some(BlockReason::Fraud));
+
+    assert_eq!(client.get_block_reason(&subject), Some(BlockReason::Fraud));
+    assert!(!client.is_allowed(&subject));
+}
+
+/// clear_address removes the stored reason, so get_block_reason returns None
+/// and the address is allowed again.
+#[test]
+fn clear_address_clears_block_reason() {
+    let env = Env::default();
+    let (client, admin) = setup(&env);
+    let subject = Address::generate(&env);
+
+    client.block_address(&admin, &subject, &Some(BlockReason::Sanctions));
+    assert_eq!(
+        client.get_block_reason(&subject),
+        Some(BlockReason::Sanctions)
+    );
+
+    client.clear_address(&admin, &subject);
+
+    assert_eq!(client.get_block_reason(&subject), None);
+    assert!(client.is_allowed(&subject));
+}
+
+/// Surprising behavior: after a timed block naturally expires, the address is
+/// allowed again but get_block_reason still returns the stored reason.
+///
+/// get_block_reason reads the raw BlockReason storage key and does not consult
+/// BlockedUntil, so natural expiry does not clear the reason. Callers must
+/// check is_allowed / is_blocked to know whether the block is still in force.
+#[test]
+fn timed_block_reason_persists_after_natural_expiry() {
+    let env = Env::default();
+    let (client, admin) = setup(&env);
+    let subject = Address::generate(&env);
+
+    env.ledger().set_timestamp(1_000);
+    let unblock_at: u64 = 5_000;
+    client.block_address_until(&admin, &subject, &unblock_at, &Some(BlockReason::ManualReview));
+
+    // Advance past the expiry timestamp.
+    env.ledger().set_timestamp(unblock_at + 1);
+
+    assert!(client.is_allowed(&subject));
+    assert_eq!(
+        client.get_block_reason(&subject),
+        Some(BlockReason::ManualReview)
+    );
+}
+
+/// Unknown address: never blocked, so get_block_reason returns None.
+#[test]
+fn unknown_address_returns_none_reason() {
+    let env = Env::default();
+    let (client, _admin) = setup(&env);
+    let unknown = Address::generate(&env);
+
+    assert_eq!(client.get_block_reason(&unknown), None);
+    assert!(client.is_allowed(&unknown));
+}
+
+/// Blocking without a reason returns None from get_block_reason while the
+/// address is still blocked.
+#[test]
+fn block_without_reason_returns_none_while_blocked() {
+    let env = Env::default();
+    let (client, admin) = setup(&env);
+    let subject = Address::generate(&env);
+
+    client.block_address(&admin, &subject, &None);
+
+    assert_eq!(client.get_block_reason(&subject), None);
+    assert!(!client.is_allowed(&subject));
+}
