@@ -15,6 +15,201 @@
 use compliance::{BlockReason, ComplianceContract, ComplianceContractClient, ComplianceError};
 use soroban_sdk::{testutils::Address as _, Address, Env};
 
+/// One cell of the pause-policy matrix: what a given caller role may do with a
+/// given mutating entrypoint while the contract is paused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Outcome {
+    /// The call succeeds while paused (emergency policy or role management).
+    Allowed,
+    /// The call is rejected with `ComplianceError::ContractPaused`.
+    Paused,
+    /// The call is rejected by authorization before reaching the pause gate.
+    Unauthorized,
+}
+
+/// The eight mutating entrypoints named in the pause-policy matrix.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Entrypoint {
+    AllowAddress,
+    BlockAddress,
+    BulkBlockAddresses,
+    ClearAddress,
+    RevokeAllow,
+    SetOperator,
+    TransferAdmin,
+    SweepExpired,
+}
+
+const ALL_ENTRYPOINTS: [Entrypoint; 8] = [
+    Entrypoint::AllowAddress,
+    Entrypoint::BlockAddress,
+    Entrypoint::BulkBlockAddresses,
+    Entrypoint::ClearAddress,
+    Entrypoint::RevokeAllow,
+    Entrypoint::SetOperator,
+    Entrypoint::TransferAdmin,
+    Entrypoint::SweepExpired,
+];
+
+/// Expected outcome for `(entrypoint, caller_is_admin)` while paused.
+///
+/// Admin callers are the ones the documented policy in `lib.rs` describes:
+/// allow-side mutations are pause-gated, block/clear paths are permitted
+/// under the emergency policy, and role management is orthogonal to pause.
+///
+/// Operator callers are authorized for the allow/block/clear/sweep paths but
+/// never for admin/role management (`set_operator`, `transfer_admin`), which
+/// must fail authorization regardless of pause state.
+fn expected_outcome(entrypoint: Entrypoint, caller_is_admin: bool) -> Outcome {
+    match entrypoint {
+        Entrypoint::AllowAddress | Entrypoint::RevokeAllow => Outcome::Paused,
+        Entrypoint::BlockAddress | Entrypoint::BulkBlockAddresses | Entrypoint::ClearAddress => {
+            Outcome::Allowed
+        }
+        Entrypoint::SweepExpired => Outcome::Allowed,
+        Entrypoint::SetOperator | Entrypoint::TransferAdmin => {
+            if caller_is_admin {
+                Outcome::Allowed
+            } else {
+                Outcome::Unauthorized
+            }
+        }
+    }
+}
+
+/// Invoke `entrypoint` as `caller` and classify the result.
+fn invoke(
+    env: &Env,
+    client: &ComplianceContractClient<'_>,
+    caller: &Address,
+    entrypoint: Entrypoint,
+) -> Outcome {
+    let target = Address::generate(env);
+    let mut batch = soroban_sdk::Vec::new(env);
+    batch.push_back(target.clone());
+
+    let result = match entrypoint {
+        Entrypoint::AllowAddress => client.try_allow_address(caller, &target),
+        Entrypoint::BlockAddress => client.try_block_address(caller, &target, &None),
+        Entrypoint::BulkBlockAddresses => client.try_bulk_block_addresses(caller, &batch),
+        Entrypoint::ClearAddress => client.try_clear_address(caller, &target),
+        Entrypoint::RevokeAllow => client.try_revoke_allow(caller, &target),
+        Entrypoint::SetOperator => client.try_set_operator(caller, &target),
+        Entrypoint::TransferAdmin => client.try_transfer_admin(caller, &target),
+        Entrypoint::SweepExpired => client.try_sweep_expired(caller, &0),
+    };
+
+    match result {
+        Ok(_) => Outcome::Allowed,
+        Err(Ok(ComplianceError::ContractPaused)) => Outcome::Paused,
+        Err(Ok(ComplianceError::Unauthorized)) => Outcome::Unauthorized,
+        Err(other) => panic!("unexpected error for {entrypoint:?}: {other:?}"),
+    }
+}
+
+/// Full matrix: every mutating entrypoint, for both an admin caller and an
+/// operator caller, while the contract is paused.
+#[test]
+fn pause_policy_matrix_admin_and_operator() {
+    for entrypoint in ALL_ENTRYPOINTS {
+        for caller_is_admin in [true, false] {
+            let Ctx { env, admin, client } = setup();
+            let operator = Address::generate(&env);
+            client.set_operator(&admin, &operator);
+            client.pause_with_reason(&admin, &soroban_sdk::symbol_short!("maint"));
+
+            let caller = if caller_is_admin { admin.clone() } else { operator.clone() };
+            let actual = invoke(&env, &client, &caller, entrypoint);
+            let expected = expected_outcome(entrypoint, caller_is_admin);
+
+            assert_eq!(
+                actual, expected,
+                "entrypoint {entrypoint:?} as {} while paused",
+                if caller_is_admin { "admin" } else { "operator" }
+            );
+        }
+    }
+}
+
+/// The emergency policy for block/clear paths must be identical for admin and
+/// operator callers: both are permitted while paused.
+#[test]
+fn emergency_block_and_clear_paths_permitted_for_both_roles() {
+    for caller_is_admin in [true, false] {
+        let Ctx { env, admin, client } = setup();
+        let operator = Address::generate(&env);
+        client.set_operator(&admin, &operator);
+        client.pause_with_reason(&admin, &soroban_sdk::symbol_short!("maint"));
+
+        let caller = if caller_is_admin { admin.clone() } else { operator.clone() };
+        let addr = Address::generate(&env);
+
+        client.block_address(&caller, &addr, &None);
+        assert!(client.is_blocked(&addr));
+
+        let mut batch = soroban_sdk::Vec::new(&env);
+        batch.push_back(addr.clone());
+        client.bulk_block_addresses(&caller, &batch);
+        assert!(client.is_blocked(&addr));
+
+        client.clear_address(&caller, &addr);
+        assert!(!client.is_blocked(&addr));
+    }
+}
+
+/// Allow-side mutations are pause-gated for both admin and operator callers,
+/// and succeed again once the contract is unpaused.
+#[test]
+fn allow_side_mutations_paused_for_both_roles() {
+    for caller_is_admin in [true, false] {
+        let Ctx { env, admin, client } = setup();
+        let operator = Address::generate(&env);
+        client.set_operator(&admin, &operator);
+        client.pause_with_reason(&admin, &soroban_sdk::symbol_short!("maint"));
+
+        let caller = if caller_is_admin { admin.clone() } else { operator.clone() };
+        let addr = Address::generate(&env);
+
+        assert_eq!(
+            client.try_allow_address(&caller, &addr),
+            Err(Ok(ComplianceError::ContractPaused))
+        );
+        assert_eq!(
+            client.try_revoke_allow(&caller, &addr),
+            Err(Ok(ComplianceError::ContractPaused))
+        );
+
+        client.unpause(&admin);
+        client.allow_address(&caller, &addr);
+        assert!(client.is_allowed(&addr));
+    }
+}
+
+/// Role management is admin-only: an operator caller is rejected with
+/// `Unauthorized` even while paused, while the admin caller is permitted.
+#[test]
+fn role_management_distinguishes_admin_from_operator_while_paused() {
+    let Ctx { env, admin, client } = setup();
+    let operator = Address::generate(&env);
+    client.set_operator(&admin, &operator);
+    client.pause_with_reason(&admin, &soroban_sdk::symbol_short!("maint"));
+
+    let new_operator = Address::generate(&env);
+    assert_eq!(
+        client.try_set_operator(&operator, &new_operator),
+        Err(Ok(ComplianceError::Unauthorized))
+    );
+    assert_eq!(
+        client.try_transfer_admin(&operator, &new_operator),
+        Err(Ok(ComplianceError::Unauthorized))
+    );
+
+    client.set_operator(&admin, &new_operator);
+    let new_admin = Address::generate(&env);
+    client.transfer_admin(&admin, &new_admin);
+    client.accept_admin(&new_admin);
+}
+
 struct Ctx {
     env: Env,
     admin: Address,

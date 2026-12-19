@@ -734,6 +734,12 @@ impl ComplianceContract {
     /// [`require_not_paused`](Self::require_not_paused) — it is permitted while
     /// paused as part of the same emergency-remediation policy, so an admin can
     /// sanction an entire batch of compromised addresses without unpausing first.
+    ///
+    /// Unlike [`block_address`](Self::block_address), this entrypoint is
+    /// admin-only: operators cannot call it, so an operator attempting a bulk
+    /// block while paused receives [`ComplianceError::Unauthorized`] rather than
+    /// [`ComplianceError::ContractPaused`]. This matches the documented pause
+    /// policy in `docs/audit-scope.md` and `docs/compliance-gating-design.md`.
     pub fn bulk_block_addresses(
         env: Env,
         admin: Address,
@@ -1540,16 +1546,25 @@ impl ComplianceContract {
         }
         let index = Self::address_index(&env);
         let mut result = Vec::new(&env);
-        let start = offset as usize;
+        let total = index.len() as u64;
+        let start = offset as u64;
+        if start >= total {
+            return result;
+        }
+        // Saturating add: `start + limit` must never overflow for near-max
+        // `limit` values (e.g. `u32::MAX`), and a zero limit means "all
+        // remaining entries" per the documented convention.
         let end = if limit == 0 {
-            index.len() as usize
+            total
         } else {
-            (start + limit as usize).min(index.len() as usize)
+            start.saturating_add(limit as u64).min(total)
         };
-        for i in start..end {
+        let mut i = start;
+        while i < end {
             let addr = index.get_unchecked(i as u32);
             let state = Self::address_state(&env, &addr);
             result.push_back((addr, state));
+            i += 1;
         }
         result
     }
@@ -1580,7 +1595,10 @@ impl ComplianceContract {
         if limit == 0 || start >= total {
             return result;
         }
-        let end = (start.saturating_add(limit)).min(total);
+        // Saturating add: `start + limit` must never overflow for near-max
+        // `start`/`limit` values; the window is clamped to `total` so a huge
+        // limit simply returns all remaining entries.
+        let end = start.saturating_add(limit).min(total);
         let page_size = ADDR_INDEX_PAGE_SIZE as u64;
         if page_size == 0 {
             return Vec::new(&env);
@@ -1589,12 +1607,19 @@ impl ComplianceContract {
         // Only touch the pages the requested window actually spans — cost is
         // O(window), not O(total index size).
         while i < end {
+            let page_index = i / page_size;
             let page: Vec<Address> = env
                 .storage()
                 .persistent()
-                .get(&DataKey::AddrIndexPage((i / page_size) as u32))
+                .get(&DataKey::AddrIndexPage(page_index as u32))
                 .unwrap_or(Vec::new(&env));
-            let page_end = (((i / page_size) + 1) * page_size).min(end);
+            // Saturating arithmetic here too: `(page_index + 1) * page_size`
+            // cannot overflow for any reachable `i < total`, but saturating
+            // keeps the invariant explicit and panic-free.
+            let page_end = page_index
+                .saturating_add(1)
+                .saturating_mul(page_size)
+                .min(end);
             while i < page_end {
                 let addr = page.get_unchecked((i % page_size) as u32);
                 let addr_state = Self::address_state(&env, &addr);
