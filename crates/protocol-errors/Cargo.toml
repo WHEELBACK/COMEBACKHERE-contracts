@@ -17,6 +17,7 @@ invoice-errors  = { package = "comebackhere-invoice-errors",  path = "../../crat
 treasury        = { package = "comebackhere-treasury",        path = "../../contracts/treasury" }
 compliance-errors = { package = "comebackhere-compliance-errors", path = "../../crates/compliance-errors" }
 workflow-errors = { package = "comebackhere-workflow-errors", path = "../../crates/workflow-errors" }
+event-emitter = { package = "comebackhere-event-emitter", path = "../../contracts/event-emitter" }
 
 [dev-dependencies]
 soroban-sdk.workspace = true

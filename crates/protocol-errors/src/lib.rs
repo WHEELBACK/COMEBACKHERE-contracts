@@ -4,6 +4,7 @@ pub use compliance_errors::ComplianceError;
 pub use invoice_errors::InvoiceError;
 pub use treasury::TreasuryError;
 pub use workflow_errors::WorkflowError;
+pub use event_emitter::EventEmitterError;
 
 /// Unified error type spanning all COMEBACKHERE contracts.
 ///
@@ -15,12 +16,13 @@ pub use workflow_errors::WorkflowError;
 /// settlement-workflow link failure this repo hit from exactly that mistake.
 /// `protocol-errors` exists to sit outside the on-chain dependency graph, not
 /// inside it, and that stays true even once this crate depends on nothing but
-/// the four error enums themselves.
+/// the five error enums themselves.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub enum ProtocolError {
     Invoice(InvoiceError),
     Treasury(TreasuryError),
     Compliance(ComplianceError),
+    EventEmitter(EventEmitterError),
     Workflow(WorkflowError),
 }
 
@@ -42,6 +44,12 @@ impl From<ComplianceError> for ProtocolError {
     }
 }
 
+impl From<EventEmitterError> for ProtocolError {
+    fn from(e: EventEmitterError) -> Self {
+        ProtocolError::EventEmitter(e)
+    }
+}
+
 impl From<WorkflowError> for ProtocolError {
     fn from(e: WorkflowError) -> Self {
         ProtocolError::Workflow(e)
@@ -55,6 +63,7 @@ impl ProtocolError {
             ProtocolError::Invoice(_) => "invoice",
             ProtocolError::Treasury(_) => "treasury",
             ProtocolError::Compliance(_) => "compliance",
+            ProtocolError::EventEmitter(_) => "event-emitter",
             ProtocolError::Workflow(_) => "settlement-workflow",
         }
     }
@@ -65,8 +74,15 @@ impl ProtocolError {
             ProtocolError::Invoice(e) => invoice_description(*e),
             ProtocolError::Treasury(e) => treasury_description(*e),
             ProtocolError::Compliance(e) => compliance_description(*e),
+            ProtocolError::EventEmitter(e) => event_emitter_description(*e),
             ProtocolError::Workflow(e) => workflow_description(*e),
         }
+    }
+}
+
+impl core::fmt::Display for ProtocolError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(self.description())
     }
 }
 
@@ -155,6 +171,18 @@ fn workflow_description(e: WorkflowError) -> &'static str {
     e.message()
 }
 
+fn event_emitter_description(e: EventEmitterError) -> &'static str {
+    use EventEmitterError::*;
+    match e {
+        AlreadyInitialized => "The event-emitter contract is already initialized.",
+        Unauthorized => "Caller is not authorized for this event-emitter action.",
+        InvalidAmount => "The emitted amount is invalid.",
+        Underflow => "The settlement emitted amount would underflow.",
+        AgentAlreadyGranted => "The settlement agent is already granted.",
+        AgentNotGranted => "The settlement agent is not granted.",
+    }
+}
+
 #[cfg(test)]
 extern crate std;
 
@@ -187,6 +215,14 @@ mod tests {
             ProtocolError::Compliance(ComplianceError::AlreadyInitialized)
         );
         assert_eq!(e.contract_name(), "compliance");
+    }
+
+    #[test]
+    fn from_workflow_error_and_display() {
+        let e = ProtocolError::from(WorkflowError::Unauthorized);
+        assert_eq!(e, ProtocolError::Workflow(WorkflowError::Unauthorized));
+        assert_eq!(e.contract_name(), "settlement-workflow");
+        assert_eq!(std::format!("{}", e), e.description());
     }
 
     #[test]
