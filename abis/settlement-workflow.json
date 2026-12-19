@@ -1,0 +1,36 @@
+{
+  "functions": [
+    "__constructor",
+    "accept_admin",
+    "emergency_pause_all",
+    "execute_with_compliance",
+    "execute_with_compliance_batch",
+    "extend_ttl",
+    "get_admin",
+    "get_compliance_id",
+    "get_emergency_pause_admin",
+    "get_emergency_pause_targets",
+    "get_emergency_paused_at",
+    "get_error_message",
+    "get_treasury_id",
+    "initialize_emergency_pause",
+    "is_paused",
+    "pause",
+    "resume_all",
+    "transfer_admin",
+    "unpause",
+    "verify_invariants"
+  ],
+  "events": [
+    "admin_transfer_initiated",
+    "admin_transferred",
+    "emergency_pause_completed",
+    "emergency_pause_configured",
+    "emergency_pause_resumed",
+    "settlement_workflow_executed",
+    "settlement_workflow_paused",
+    "settlement_workflow_unpaused",
+    "workflow_batch_completed",
+    "workflow_initialized"
+  ]
+}

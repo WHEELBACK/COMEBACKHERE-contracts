@@ -13,7 +13,7 @@ Only the latest release on `main` receives security fixes.
 
 **Do not open a public GitHub issue for security vulnerabilities.**
 
-Report privately via [GitHub Security Advisories](https://github.com/chucksentertainment-hash/COMEBACKHERE-contracts/security/advisories/new).
+Report privately via [GitHub Security Advisories](https://github.com/WHEELBACK/COMEBACKHERE-contracts/security/advisories/new).
 
 Include as much of the following as possible:
 
@@ -47,3 +47,11 @@ Out-of-scope:
 ## Disclosure policy
 
 We follow coordinated disclosure. We ask that you give us reasonable time to fix the issue before any public disclosure. We will credit reporters in the release notes unless anonymity is requested.
+
+
+## Supporting-contract follow-up
+
+The [supporting-contract threat model](docs/security/supporting-contracts-threat-model.md) inventories
+assets, authority, state machines, and review priorities for contracts outside
+the current external audit engagement. It is follow-up material, not an
+expansion of the audit scope or a claim that those contracts have been audited.

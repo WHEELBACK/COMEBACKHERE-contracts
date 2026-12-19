@@ -1,6 +1,6 @@
 //! Workspace-level cross-contract integration tests for COMEBACKHERE.
 //!
-//! The suite is organised into three scenario modules, each exercising a
+//! The suite is organised into four scenario modules, each exercising a
 //! distinct cross-contract interaction boundary:
 //!
 //! | Module                | Contracts under test                      |
@@ -18,9 +18,10 @@
 //! cargo test -p protocol-integration-tests
 //! ```
 
+pub mod fixtures;
+#[cfg(test)]
+mod full_lifecycle;
 #[cfg(test)]
 mod invoice_treasury;
 #[cfg(test)]
 mod treasury_compliance;
-#[cfg(test)]
-mod full_lifecycle;

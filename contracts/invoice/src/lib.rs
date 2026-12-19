@@ -1,289 +1,284 @@
 #![no_std]
+#![allow(deprecated)]
+// The soroban-sdk #[contractimpl] macro expands each contract method into
+// additional generated items (e.g. the argument-spec helper) whose span
+// clippy attributes to the macro invocation rather than the annotated
+// function, so a function-level #[allow] doesn't suppress it — see
+// create_invoice's 8-argument signature.
+#![allow(clippy::too_many_arguments)]
 
+mod entrypoints;
 mod events;
+mod invariants;
 mod invoice;
+mod refund;
+mod template;
 mod validation;
 
-pub use invoice::{DataKey, Invoice, InvoiceError, InvoiceStatus, MaybeAddress, MaybeBytes};
-
-use soroban_sdk::{contract, contractimpl, Address, Env, Vec};
-use validation::{
-    require_admin, require_not_paused, require_positive_amount, require_usdc_precision,
+pub use events::{
+    EscrowReleasedEvent, GraceWindowUpdatedEvent, InvoiceAmountUpdatedEvent, InvoiceCreatedEvent,
+    InvoiceExpiryExtendedEvent, InvoiceTransferredEvent, MaxOpenInvoicesUpdatedEvent,
+    MerchantMaxOpenInvoicesUpdatedEvent, RefundNetworkFeeUpdatedEvent, RefundProcessedEvent,
 };
+pub use invariants::verify_invoice_invariants;
+pub use invoice::StatusTransition;
+pub use invoice::{
+    BatchInvoiceParams, DataKey, Invoice, InvoiceError, InvoiceErrorCategory, InvoiceRole,
+    InvoiceStatus, InvoiceSummary, MaybeAddress, MaybeBytes, MaybeU64, RefundStatus,
+    INVOICE_TTL_EXTEND_TO, INVOICE_TTL_THRESHOLD, MAX_BATCH_EXPIRE, MAX_BATCH_SIZE,
+    MAX_LATE_FEE_BPS, MAX_PAGE_LIMIT, MAX_PAYER_INDEX_ENTRIES,
+};
+pub use refund::{
+    calculate_net_refund, calculate_net_refund_with_network_fee, refund_recipient,
+    transfer_net_refund, verify_payment_state, NetRefund, BPS_DENOMINATOR, MAX_REFUND_FEE_BPS,
+    MAX_REFUND_NETWORK_FEE, REFUND_NETWORK_FEE,
+};
+pub use template::{
+    InvoiceTemplate, RecurrenceInterval, TEMPLATE_KEEPER_BATCH_SIZE, TEMPLATE_PAGE_LIMIT,
+};
+pub use validation::require_valid_discount;
+pub use validation::{require_memo_not_too_long, MAX_MEMO_BYTES};
+
+use soroban_sdk::{contract, Address, Env, IntoVal, Val, Vec};
+
+/// Extends the TTL of the persistent entry stored under `key` (#884).
+///
+/// Every persistent write in this contract goes through this helper so that no
+/// invoice record, index or audit-log entry can silently age out of the ledger
+/// and be evicted: once an entry's remaining TTL falls below
+/// [`INVOICE_TTL_THRESHOLD`] ledgers it is bumped back to
+/// [`INVOICE_TTL_EXTEND_TO`]. A key with no stored entry is skipped rather
+/// than trapping, since `extend_ttl` on a missing key aborts the invocation.
+pub(crate) fn bump_persistent<K>(env: &Env, key: &K)
+where
+    K: IntoVal<Env, Val>,
+{
+    let storage = env.storage().persistent();
+    if storage.has(key) {
+        storage.extend_ttl(key, INVOICE_TTL_THRESHOLD, INVOICE_TTL_EXTEND_TO);
+    }
+}
+
+/// Bumps the TTL of an invoice record and its per-invoice satellite entries
+/// (#884), so an invoice is never evicted while its history, refund timestamp
+/// or refund breakdown survive, or vice versa.
+pub(crate) fn bump_invoice_ttl(env: &Env, id: u64) {
+    bump_persistent(env, &DataKey::Invoice(id));
+    bump_persistent(env, &DataKey::InvoiceHistory(id));
+    bump_persistent(env, &DataKey::RefundRequestedAt(id));
+    bump_persistent(env, &DataKey::RefundBreakdown(id));
+}
+
+/// Persists `invoice` under `DataKey::Invoice(invoice.id)` after checking the
+/// state invariants every stored invoice must satisfy (#882).
+///
+/// Every invoice write goes through here, so no entrypoint can leave an
+/// internally inconsistent record behind; a violation aborts the invocation
+/// with `InvoiceError::InvariantViolation` and all of its writes are rolled
+/// back.
+pub(crate) fn store_invoice(env: &Env, invoice: &Invoice) -> Result<(), InvoiceError> {
+    verify_invoice_invariants(invoice)?;
+    env.storage()
+        .persistent()
+        .set(&DataKey::Invoice(invoice.id), invoice);
+    bump_invoice_ttl(env, invoice.id);
+    Ok(())
+}
+
+pub(crate) fn pending_index_add(env: &Env, id: u64) {
+    let mut ids: Vec<u64> = env
+        .storage()
+        .persistent()
+        .get(&DataKey::PendingIndex)
+        .unwrap_or_else(|| Vec::new(env));
+    ids.push_back(id);
+    env.storage().persistent().set(&DataKey::PendingIndex, &ids);
+    bump_persistent(env, &DataKey::PendingIndex);
+}
+
+/// Appends several ids to the pending index with a single read and a single
+/// write (#880), instead of one read-modify-write of the whole index per id.
+pub(crate) fn pending_index_add_many(env: &Env, new_ids: &Vec<u64>) {
+    if new_ids.is_empty() {
+        return;
+    }
+    let mut ids: Vec<u64> = env
+        .storage()
+        .persistent()
+        .get(&DataKey::PendingIndex)
+        .unwrap_or_else(|| Vec::new(env));
+    ids.append(new_ids);
+    env.storage().persistent().set(&DataKey::PendingIndex, &ids);
+    bump_persistent(env, &DataKey::PendingIndex);
+}
+
+pub(crate) fn pending_index_remove(env: &Env, id: u64) {
+    let mut ids: Vec<u64> = match env.storage().persistent().get(&DataKey::PendingIndex) {
+        Some(v) => v,
+        None => return,
+    };
+    // #880: remove in place rather than rebuilding a fresh host vector element
+    // by element, and skip the write entirely when `id` is not indexed.
+    if let Some(index) = ids.first_index_of(id) {
+        ids.remove(index);
+        env.storage().persistent().set(&DataKey::PendingIndex, &ids);
+        bump_persistent(env, &DataKey::PendingIndex);
+    }
+}
+
+/// Removes several ids from the pending index with a single read and at most
+/// a single write (#880).
+pub(crate) fn pending_index_remove_many(env: &Env, removed: &Vec<u64>) {
+    if removed.is_empty() {
+        return;
+    }
+    let mut ids: Vec<u64> = match env.storage().persistent().get(&DataKey::PendingIndex) {
+        Some(v) => v,
+        None => return,
+    };
+    let mut changed = false;
+    for id in removed.iter() {
+        if let Some(index) = ids.first_index_of(id) {
+            ids.remove(index);
+            changed = true;
+        }
+    }
+    if changed {
+        env.storage().persistent().set(&DataKey::PendingIndex, &ids);
+        bump_persistent(env, &DataKey::PendingIndex);
+    }
+}
+
+/// Appends `id` to the refund-request index (#1162) if it is not already
+/// present, mirroring the `PendingIndex` maintenance helpers.
+pub(crate) fn refund_request_index_add(env: &Env, id: u64) {
+    let mut ids: Vec<u64> = env
+        .storage()
+        .persistent()
+        .get(&DataKey::RefundRequestIndex)
+        .unwrap_or_else(|| Vec::new(env));
+    if ids.first_index_of(id).is_some() {
+        return;
+    }
+    ids.push_back(id);
+    env.storage()
+        .persistent()
+        .set(&DataKey::RefundRequestIndex, &ids);
+    bump_persistent(env, &DataKey::RefundRequestIndex);
+}
+
+/// Removes `id` from the refund-request index (#1162) if present, skipping the
+/// write entirely when it is not indexed.
+pub(crate) fn refund_request_index_remove(env: &Env, id: u64) {
+    let mut ids: Vec<u64> = match env.storage().persistent().get(&DataKey::RefundRequestIndex) {
+        Some(v) => v,
+        None => return,
+    };
+    if let Some(index) = ids.first_index_of(id) {
+        ids.remove(index);
+        env.storage()
+            .persistent()
+            .set(&DataKey::RefundRequestIndex, &ids);
+        bump_persistent(env, &DataKey::RefundRequestIndex);
+    }
+}
+
+/// Removes several ids from the refund-request index (#1162) with a single read
+/// and at most a single write.
+pub(crate) fn refund_request_index_remove_many(env: &Env, removed: &Vec<u64>) {
+    if removed.is_empty() {
+        return;
+    }
+    let mut ids: Vec<u64> = match env.storage().persistent().get(&DataKey::RefundRequestIndex) {
+        Some(v) => v,
+        None => return,
+    };
+    let mut changed = false;
+    for id in removed.iter() {
+        if let Some(index) = ids.first_index_of(id) {
+            ids.remove(index);
+            changed = true;
+        }
+    }
+    if changed {
+        env.storage()
+            .persistent()
+            .set(&DataKey::RefundRequestIndex, &ids);
+        bump_persistent(env, &DataKey::RefundRequestIndex);
+    }
+}
+
+/// Returns a page of ids from the refund-request index (#1162).
+///
+/// `limit` is clamped to [`MAX_PAGE_LIMIT`] and a `start` past the end of the
+/// index yields an empty page, consistent with `get_pending_ids` and
+/// `get_invoices_by_payer`.
+pub(crate) fn refund_request_index_page(env: &Env, start: u32, limit: u32) -> Vec<u64> {
+    let ids: Vec<u64> = env
+        .storage()
+        .persistent()
+        .get(&DataKey::RefundRequestIndex)
+        .unwrap_or_else(|| Vec::new(env));
+    let len = ids.len();
+    if start >= len {
+        return Vec::new(env);
+    }
+    let capped = if limit > MAX_PAGE_LIMIT {
+        MAX_PAGE_LIMIT
+    } else {
+        limit
+    };
+    let end = core::cmp::min(start.saturating_add(capped), len);
+    let mut page = Vec::new(env);
+    for i in start..end {
+        if let Some(id) = ids.get(i) {
+            page.push_back(id);
+        }
+    }
+    page
+}
+
+/// Records `id` in `payer`'s index (#711).
+///
+/// Append-only by position, mirroring the merchant index: the count doubles as
+/// the next free position, so a payment costs two writes regardless of how many
+/// invoices the payer already has.
+///
+/// The index is bounded per payer by [`MAX_PAYER_INDEX_ENTRIES`]: once full, the
+/// payment still succeeds and the invoice stays fully functional, it simply is
+/// not added to this read model. Payment must never depend on a convenience
+/// index having room, so hitting the cap is not an error.
+pub(crate) fn payer_index_add(env: &Env, payer: &Address, id: u64) {
+    let count_key = DataKey::PayerIndexCount(payer.clone());
+    let count: u64 = env.storage().persistent().get(&count_key).unwrap_or(0);
+    if count >= MAX_PAYER_INDEX_ENTRIES {
+        return;
+    }
+    let entry_key = DataKey::PayerIndexEntry(payer.clone(), count);
+    env.storage().persistent().set(&entry_key, &id);
+    env.storage().persistent().set(&count_key, &(count + 1));
+    bump_persistent(env, &entry_key);
+    bump_persistent(env, &count_key);
+}
+
+pub(crate) fn append_history(env: &Env, id: u64, from: InvoiceStatus, to: InvoiceStatus) {
+    let key = DataKey::InvoiceHistory(id);
+    let mut history: Vec<StatusTransition> = env
+        .storage()
+        .persistent()
+        .get(&key)
+        .unwrap_or_else(|| Vec::new(env));
+    history.push_back(StatusTransition {
+        from,
+        to,
+        timestamp: env.ledger().timestamp(),
+    });
+    env.storage().persistent().set(&key, &history);
+    bump_persistent(env, &key);
+}
 
 #[contract]
 pub struct InvoiceContract;
-
-#[contractimpl]
-impl InvoiceContract {
-    pub fn initialize(env: Env, admin: Address) -> Result<(), InvoiceError> {
-        if env.storage().instance().has(&DataKey::Admin) {
-            return Err(InvoiceError::AlreadyInitialized);
-        }
-        admin.require_auth();
-        env.storage().instance().set(&DataKey::Admin, &admin);
-        env.storage().instance().set(&DataKey::InvoiceCount, &0u64);
-        env.storage().instance().set(&DataKey::Paused, &false);
-        Ok(())
-    }
-
-    // --- #55: configurable grace window ---
-
-    /// Set the grace window (seconds) added to expires_at when checking payment validity.
-    /// Allows a short buffer after quote expiry for in-flight payments.
-    pub fn set_grace_window(env: Env, admin: Address, seconds: u64) -> Result<(), InvoiceError> {
-        require_admin(&env, &admin)?;
-        env.storage()
-            .instance()
-            .set(&DataKey::GraceWindow, &seconds);
-        Ok(())
-    }
-
-    /// Return the current grace window in seconds (0 if not set).
-    pub fn get_grace_window(env: Env) -> u64 {
-        env.storage()
-            .instance()
-            .get(&DataKey::GraceWindow)
-            .unwrap_or(0u64)
-    }
-
-    // --- #58: merchant invoice nonce ---
-
-    /// Create an invoice with an optional merchant-supplied nonce for idempotency.
-    /// Pass `merchant_nonce = 0` to skip nonce enforcement.
-    /// A non-zero nonce that has already been used for this merchant is rejected.
-    #[allow(clippy::too_many_arguments)]
-    pub fn create_invoice(
-        env: Env,
-        merchant: Address,
-        amount_usdc: i128,
-        gross_usdc: i128,
-        expires_in_seconds: u64,
-        metadata_hash: MaybeBytes,
-        payment_link_hash: MaybeBytes,
-        merchant_nonce: u64,
-    ) -> Result<u64, InvoiceError> {
-        merchant.require_auth();
-        require_not_paused(&env)?;
-        require_positive_amount(amount_usdc, gross_usdc)?;
-        // #57: USDC decimal precision guardrail
-        require_usdc_precision(amount_usdc, gross_usdc)?;
-
-        if expires_in_seconds == 0 {
-            return Err(InvoiceError::ZeroDuration);
-        }
-
-        // #58: reject duplicate merchant nonce
-        if merchant_nonce != 0 {
-            let nonce_key = DataKey::MerchantNonce(merchant.clone(), merchant_nonce);
-            if env.storage().persistent().has(&nonce_key) {
-                return Err(InvoiceError::DuplicateNonce);
-            }
-            env.storage().persistent().set(&nonce_key, &true);
-        }
-
-        let count: u64 = env
-            .storage()
-            .instance()
-            .get(&DataKey::InvoiceCount)
-            .unwrap_or(0);
-        let id = count + 1;
-        let expires_at = env
-            .ledger()
-            .timestamp()
-            .checked_add(expires_in_seconds)
-            .ok_or(InvoiceError::ExpiryOverflow)?;
-        let invoice = Invoice {
-            id,
-            merchant: merchant.clone(),
-            amount_usdc,
-            gross_usdc,
-            status: InvoiceStatus::Pending,
-            expires_at,
-            paid_at: None,
-            payer: MaybeAddress::None,
-            metadata_hash,
-            payment_link_hash,
-            merchant_nonce,
-        };
-
-        env.storage()
-            .persistent()
-            .set(&DataKey::Invoice(id), &invoice);
-        env.storage().instance().set(&DataKey::InvoiceCount, &id);
-        events::invoice_created(&env, id, &invoice);
-        Ok(id)
-    }
-
-    pub fn mark_paid(
-        env: Env,
-        admin: Address,
-        id: u64,
-        payer: Address,
-    ) -> Result<(), InvoiceError> {
-        require_admin(&env, &admin)?;
-        require_not_paused(&env)?;
-
-        let mut invoice: Invoice = env
-            .storage()
-            .persistent()
-            .get(&DataKey::Invoice(id))
-            .ok_or(InvoiceError::NotFound)?;
-
-        if invoice.status != InvoiceStatus::Pending {
-            return Err(InvoiceError::NotPending);
-        }
-
-        // #55: apply grace window — payment is valid up to expires_at + grace_window
-        let grace: u64 = env
-            .storage()
-            .instance()
-            .get(&DataKey::GraceWindow)
-            .unwrap_or(0u64);
-        let effective_deadline = invoice
-            .expires_at
-            .checked_add(grace)
-            .unwrap_or(invoice.expires_at);
-        if env.ledger().timestamp() >= effective_deadline {
-            return Err(InvoiceError::Expired);
-        }
-
-        invoice.status = InvoiceStatus::Paid;
-        invoice.paid_at = Some(env.ledger().timestamp());
-        invoice.payer = MaybeAddress::Some(payer);
-        env.storage()
-            .persistent()
-            .set(&DataKey::Invoice(id), &invoice);
-        events::invoice_paid(&env, id, &invoice);
-        Ok(())
-    }
-
-    // --- #56: escrow release entrypoint ---
-
-    /// Release escrow for a paid invoice. Admin-only. Transitions Paid → Released.
-    pub fn release_escrow(env: Env, admin: Address, id: u64) -> Result<(), InvoiceError> {
-        require_admin(&env, &admin)?;
-        require_not_paused(&env)?;
-
-        let mut invoice: Invoice = env
-            .storage()
-            .persistent()
-            .get(&DataKey::Invoice(id))
-            .ok_or(InvoiceError::NotFound)?;
-
-        if invoice.status != InvoiceStatus::Paid {
-            return Err(InvoiceError::NotPaid);
-        }
-
-        invoice.status = InvoiceStatus::Released;
-        env.storage()
-            .persistent()
-            .set(&DataKey::Invoice(id), &invoice);
-        events::escrow_released(&env, id, &invoice);
-        Ok(())
-    }
-
-    pub fn get_invoice(env: Env, id: u64) -> Result<Invoice, InvoiceError> {
-        env.storage()
-            .persistent()
-            .get(&DataKey::Invoice(id))
-            .ok_or(InvoiceError::NotFound)
-    }
-
-    pub fn get_invoice_status(env: Env, id: u64) -> Result<InvoiceStatus, InvoiceError> {
-        let invoice: Invoice = env
-            .storage()
-            .persistent()
-            .get(&DataKey::Invoice(id))
-            .ok_or(InvoiceError::NotFound)?;
-        Ok(invoice.status)
-    }
-
-    // Issue #49: merchant or admin may cancel a pending invoice
-    pub fn cancel_invoice(env: Env, caller: Address, id: u64) -> Result<(), InvoiceError> {
-        caller.require_auth();
-        require_not_paused(&env)?;
-
-        let mut invoice: Invoice = env
-            .storage()
-            .persistent()
-            .get(&DataKey::Invoice(id))
-            .ok_or(InvoiceError::NotFound)?;
-
-        let admin: Address = env.storage().instance().get(&DataKey::Admin).unwrap();
-        if caller != invoice.merchant && caller != admin {
-            return Err(InvoiceError::Unauthorized);
-        }
-        if invoice.status != InvoiceStatus::Pending {
-            return Err(InvoiceError::NotPending);
-        }
-
-        invoice.status = InvoiceStatus::Cancelled;
-        env.storage()
-            .persistent()
-            .set(&DataKey::Invoice(id), &invoice);
-        events::invoice_cancelled(&env, id, &invoice);
-        Ok(())
-    }
-
-    pub fn batch_expire(env: Env, admin: Address, ids: Vec<u64>) -> Result<u32, InvoiceError> {
-        require_admin(&env, &admin)?;
-        let now = env.ledger().timestamp();
-        let mut expired_count: u32 = 0;
-        for id in ids.iter() {
-            let key = DataKey::Invoice(id);
-            if let Some(mut invoice) = env.storage().persistent().get::<DataKey, Invoice>(&key) {
-                if invoice.status == InvoiceStatus::Pending && now >= invoice.expires_at {
-                    invoice.status = InvoiceStatus::Expired;
-                    env.storage().persistent().set(&key, &invoice);
-                    events::invoice_expired(&env, id, &invoice);
-                    expired_count += 1;
-                }
-            }
-        }
-        Ok(expired_count)
-    }
-
-    // payer may request a refund on a paid invoice (escrow dispute)
-    pub fn request_refund(env: Env, payer: Address, id: u64) -> Result<(), InvoiceError> {
-        payer.require_auth();
-        require_not_paused(&env)?;
-
-        let mut invoice: Invoice = env
-            .storage()
-            .persistent()
-            .get(&DataKey::Invoice(id))
-            .ok_or(InvoiceError::NotFound)?;
-
-        if invoice.status != InvoiceStatus::Paid {
-            return Err(InvoiceError::NotPaid);
-        }
-        if invoice.payer != MaybeAddress::Some(payer.clone()) {
-            return Err(InvoiceError::Unauthorized);
-        }
-
-        invoice.status = InvoiceStatus::RefundRequested;
-        env.storage()
-            .persistent()
-            .set(&DataKey::Invoice(id), &invoice);
-        events::invoice_refund_requested(&env, id, &invoice);
-        Ok(())
-    }
-
-    pub fn pause(env: Env, admin: Address) -> Result<(), InvoiceError> {
-        require_admin(&env, &admin)?;
-        env.storage().instance().set(&DataKey::Paused, &true);
-        events::contract_paused(&env, &admin);
-        Ok(())
-    }
-
-    pub fn unpause(env: Env, admin: Address) -> Result<(), InvoiceError> {
-        require_admin(&env, &admin)?;
-        env.storage().instance().set(&DataKey::Paused, &false);
-        events::contract_unpaused(&env, &admin);
-        Ok(())
-    }
-}
 
 #[cfg(test)]
 extern crate std;
