@@ -19,6 +19,7 @@ pub use events::{
     EscrowReleasedEvent, GraceWindowUpdatedEvent, InvoiceAmountUpdatedEvent, InvoiceCreatedEvent,
     InvoiceExpiryExtendedEvent, InvoiceTransferredEvent, MaxOpenInvoicesUpdatedEvent,
     MerchantMaxOpenInvoicesUpdatedEvent, RefundNetworkFeeUpdatedEvent, RefundProcessedEvent,
+    RefundWindowUpdatedEvent,
 };
 pub use invariants::verify_invoice_invariants;
 pub use invoice::StatusTransition;

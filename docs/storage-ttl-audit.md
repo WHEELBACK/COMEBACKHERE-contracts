@@ -253,6 +253,31 @@ persistent keys it touches via a shared helper, using
 `vote_dispute_resolution`, and `get_dispute`, so an open dispute (or a
 settlement held by one) can no longer archive purely from elapsed time.
 
+## Recovery-manager (`contracts/recovery-manager/src`)
+
+Persistent keys (`contracts/recovery-manager/src/lib.rs`):
+
+| Key | Written by | Read by | TTL bump anywhere? |
+|---|---|---|---|
+| `DataKey::Balance(Address)` | `deposit`, `partial_settle` | `balance`, `partial_settle`, `preview_partial_settle` | **Yes** (#1114) |
+
+`Admin` and `TotalRecovered` live in instance storage and are out of scope here.
+
+**Resolved (#1114):** `deposit` and `partial_settle` now bump the TTL of
+`Balance(account)` immediately after writing it, and `balance` refreshes the
+TTL on read, so a recovered balance that is only ever queried does not archive.
+Two constants in `contracts/recovery-manager/src/lib.rs` set the window:
+
+| Constant | Ledgers | Approx. wall clock |
+|---|---|---|
+| `BALANCE_TTL_THRESHOLD` | `518_400` | ~30 days |
+| `BALANCE_TTL_EXTEND_TO` | `1_036_800` | ~60 days |
+
+A shared helper, `bump_balance_ttl(env, account)`, performs the threshold-gated
+`extend_ttl`. It checks `has` first because `extend_ttl` panics on keys that
+were never written. `preview_partial_settle` deliberately does not bump: it is
+documented as non-mutating.
+
 ## Summary table
 
 | Contract | Persistent keys audited | TTL bump exists? | Verdict |
@@ -264,6 +289,7 @@ settlement held by one) can no longer archive purely from elapsed time.
 | Invoice | `Invoice` and secondary indices | No | Acceptable — bounded lifecycle, archival is the intended terminal state |
 | Settlement-workflow | none persistent | N/A | No gap |
 | Oracle-adapter | price feed / config keys | Yes — automatic bump on every persistent write | **Resolved (#929)** — threshold-gated `extend_ttl`; zero-balance states handled defensively (#930) |
+| Recovery-manager | `Balance(Address)` | **Yes** (#1114) | Resolved — writes and `balance` reads bump TTL via `bump_balance_ttl` |
 
 ## Follow-up issues
 

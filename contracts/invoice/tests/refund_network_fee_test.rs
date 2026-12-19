@@ -88,7 +88,6 @@ fn test_set_refund_network_fee_unauthorized_is_rejected() {
 
 #[test]
 fn test_set_refund_network_fee_emits_event() {
-    use invoice::RefundNetworkFeeUpdatedEvent;
     use soroban_sdk::testutils::Events;
     use soroban_sdk::{Symbol, TryFromVal};
 
@@ -104,9 +103,8 @@ fn test_set_refund_network_fee_emits_event() {
         Symbol::new(&env, "refund_network_fee_updated")
     );
     let data = soroban_sdk::Val::try_from_val(&env, &v0.data).unwrap();
-    let payload = RefundNetworkFeeUpdatedEvent::try_from_val(&env, &data).unwrap();
-    assert_eq!(payload.old_fee, REFUND_NETWORK_FEE);
-    assert_eq!(payload.new_fee, new_fee);
+    let payload = <(i128, i128)>::try_from_val(&env, &data).unwrap();
+    assert_eq!(payload, (REFUND_NETWORK_FEE, new_fee));
 }
 
 #[test]

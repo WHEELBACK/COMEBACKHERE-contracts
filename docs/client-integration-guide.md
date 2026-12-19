@@ -82,6 +82,29 @@ entries will not silently archive as long as the contract is exercised
 within the bump window. If you read storage directly (outside the contract),
 you are responsible for bumping TTLs yourself.
 
+## Compliance checks: `is_allowed` and `require_allowed`
+
+Off-chain services call `Compliance::is_allowed(address)` and get a plain
+`bool`. A `false` answer means blocked or never allowed. A failed call is a
+different outcome and should not be treated as a block. Compliance being paused
+does not change the result, because `is_allowed` does not check the pause flag.
+
+```ts
+const allowed = await invoke<boolean>({
+  contractId: complianceContract,
+  method: "is_allowed",
+  args: { address: merchant },
+});
+if (!allowed) {
+  // Blocked or not allowed: stop before submitting the settlement.
+}
+```
+
+On-chain Rust callers use `ComplianceClient::require_allowed`, which turns a
+`false` answer into a caller-supplied error. The full error mapping and Rust
+and TypeScript examples are in
+[`crates/compliance-client/README.md`](../crates/compliance-client/README.md).
+
 ## Watching for state changes
 
 Events are this protocol's primary mechanism for off-chain state

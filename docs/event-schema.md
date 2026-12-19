@@ -39,7 +39,8 @@ all entrypoints in `contracts/invoice/src/entrypoints/` call through these helpe
 | Event | Topics | Data type | Emitted by |
 |---|---|---|---|
 | `invoice_created` | `(Symbol, id: u64)` | `InvoiceCreatedEvent` (v2: `id, merchant, amount_usdc, gross_usdc, expires_at, merchant_nonce, token_address`; v1 was the full `Invoice`) | `create_invoice`, `batch_create_invoice` |
-| `invoice_paid` | `(Symbol, id: u64)` | `Invoice` | `mark_paid` |
+| `invoice_paid` | `(Symbol, id: u64)` | `Invoice` | `mark_paid`, `batch_mark_paid` |
+| `refund_network_fee_updated` | `(Symbol,)` | `(old_fee: i128, new_fee: i128)` | `set_refund_network_fee` |
 | `invoice_expired` | `(Symbol, id: u64)` | `Invoice` | `batch_expire` |
 | `invoice_cancelled` | `(Symbol, id: u64)` | `Invoice` | `cancel_invoice` |
 | `invoice_refund_requested` | `(Symbol, id: u64)` | `Invoice` | `request_refund` |
@@ -57,6 +58,9 @@ all entrypoints in `contracts/invoice/src/entrypoints/` call through these helpe
 | `refund_processed` | `(Symbol, id: u64)` | `RefundProcessedEvent` | `process_refund` |
 | `grace_window_updated` | `(Symbol,)` | `GraceWindowUpdatedEvent` | `set_grace_window` |
 | `max_open_invoices_updated` | `(Symbol,)` | `MaxOpenInvoicesUpdatedEvent` | `set_max_open_invoices` |
+| `merchant_max_open_updated` | `(Symbol,)` | `MerchantMaxOpenInvoicesUpdatedEvent` | `set_merchant_max_open_invoices` |
+| `refund_window_updated` | `(Symbol,)` | `RefundWindowUpdatedEvent` | `set_refund_window` |
+| `invoice_transferred` | `(Symbol, id: u64)` | `InvoiceTransferredEvent` | `transfer_invoice` |
 
 **`Invoice`** (`contracts/invoice/src/invoice.rs`):
 `id: u64`, `merchant: Address`, `amount_usdc: i128`, `gross_usdc: i128`,
@@ -98,6 +102,26 @@ Emitted by `set_max_open_invoices` each time the admin changes the per-merchant
 open-invoice cap. A `new_limit` of `0` means the limit is disabled (default). Like
 `GraceWindowUpdatedEvent`, both old and new values are included so indexers can
 track parameter history without a separate state read.
+
+**`MerchantMaxOpenInvoicesUpdatedEvent`** (#1145): `merchant: Address`, `old_limit: Option<u32>`, `new_limit: Option<u32>`.
+
+Emitted by `set_merchant_max_open_invoices` each time the admin sets, changes, or
+clears a per-merchant open-invoice cap override. `old_limit` is `None` when no
+override existed before the call; `new_limit` is `None` when the override was
+cleared (falling back to the global cap). Both old and new values are included so
+indexers can reconstruct the full override history without an additional state read.
+
+**`RefundWindowUpdatedEvent`** (#1144): `old_seconds: u64`, `new_seconds: u64`.
+
+Emitted by `set_refund_window` on every successful call. A `new_seconds` of `0`
+means the refund window is disabled (refunds accepted at any time after payment).
+Both old and new values are included for audit-trail completeness.
+
+**`InvoiceTransferredEvent`** (#1147): `id: u64`, `from: Address`, `to: Address`.
+
+Emitted by `transfer_invoice` after the payer field is updated. `from` is the
+previous payer; `to` is the new payer. The invoice `id` also appears as the second
+topic for server-side filtering.
 
 ### Reconstructing invoice status history
 
@@ -150,7 +174,9 @@ each emits an event on every successful call to keep the audit trail complete:
 - `jurisdiction_set` — data `(address: Address, code: Bytes)`. Emitted whenever an
   admin assigns or overwrites the jurisdiction code for `address`. The `code` is the
   raw jurisdiction bytes as stored; the latest `jurisdiction_set` for a given
-  `address` is the effective jurisdiction.
+  `address` is the effective jurisdiction. Codes are 2 or 3 bytes of ASCII
+  uppercase letters or digits (`A`-`Z`, `0`-`9`); lowercase codes are rejected with
+  `InvalidJurisdictionCode`, so every emitted `code` matches that format.
 
 Both events are contract-wide (no second topic), so indexers must decode the data
 payload to key by `tier` or `address` respectively.
@@ -168,9 +194,11 @@ Source: `contracts/settlement-workflow/src/lib.rs`.
 |---|---|---|---|
 | `workflow_initialized` | `(Symbol,)` | `(Address, Address, Address)` — `(admin, compliance_id, treasury_id)` | `initialize` |
 | `settlement_workflow_executed` | `(Symbol, settlement_id: u64)` | `(Address, Address)` — `(merchant, token_contract)` | `execute_with_compliance`, `execute_with_compliance_batch` (per settlement actually executed) |
+| `workflow_batch_completed` | `(Symbol,)` | `(requested: u32, executed: u32)` — `(settlement IDs submitted, settlements actually executed)` | `execute_with_compliance_batch` (exactly once per successful call, including when `executed == 0`) |
 | `emergency_pause_configured` | `(Symbol,)` | `(Address, Vec<Address>)` — `(admin, targets)` | `initialize_emergency_pause` |
 | `emergency_pause_completed` | `(Symbol,)` | `(Address, Vec<Address>)` — `(admin, paused)` | `emergency_pause_all` |
 | `emergency_pause_resumed` | `(Symbol,)` | `Vec<Address>` — `(resumed)` | `resume_all` |
+| `workflow_upgraded` | `(Symbol,)` | `Address` (admin) | `upgrade` |
 
 ### Emergency pause coordination (#73)
 
@@ -254,6 +282,39 @@ message using this table rather than matching on variant names.
 | `12` | `DuplicateEvent` | An event with the same idempotency key already exists. |
 | `13` | `AdminTransferPending` | An admin transfer is already outstanding; accept or cancel it first. |
 | `14` | `NoPendingAdminTransfer` | `accept_admin` was called with no outstanding nomination. |
+
+---
+
+## Fee Manager contract
+
+Source: `contracts/fee-manager/src/lib.rs` (single-file contract; no submodules).
+
+| Event | Topics | Data type | Emitted by |
+|---|---|---|---|
+| `deposited` | `(Symbol,)` | `(from: Address, token: Address, amount: i128)` | `deposit` |
+| `fee_rate_updated` | `(Symbol,)` | `(old_rate: u32, new_rate: u32)` — basis points | `update_fee_rate` |
+| `fee_manager_paused` | `(Symbol,)` | `Address` (admin) | `pause` |
+| `fee_manager_unpaused` | `(Symbol,)` | `Address` (admin) | `unpause` |
+| `fees_collected` | `(Symbol,)` | `(token: Address, recipient: Address, amount: i128)` — `amount` is the accumulated fees for `token` that were transferred; the stored balance is reset to 0 | `collect_fees` |
+
+None of these events carry an address or token in a second topic — indexers must
+decode the data payload to key by `token` or `recipient`.
+
+### Fee rate history (old/new payload)
+
+`fee_rate_updated` previously carried only `new_rate`. It now carries
+`(old_rate, new_rate)`, so indexers can reconstruct the rate history without reading
+on-chain state at past ledgers. An unset rate reads as `0`, so the first update reports
+`old_rate = 0`. Update indexer decoding when deploying this version.
+
+`fee_manager_paused` and `fee_manager_unpaused` carry only the admin: the event name
+already encodes the new pause state, and the pause flag is a single boolean.
+
+### Accumulated fees
+
+`fees_collected` is the only event that reduces accumulated fees. Its `amount` is the
+pre-collection balance, so the post-collection balance is always `0`. Collection of a
+zero balance fails with `ZeroBalance` and emits no event.
 
 ---
 
@@ -362,3 +423,47 @@ the getter defaults to seven days before configuration.
 Topics: `(Symbol("timelock_delay_updated"),)`; data:
 `(old_seconds: u64, new_seconds: u64)`. Emitted by the stored-admin authenticated
 delay setter after bounds validation. Existing proposals keep their timestamps.
+
+---
+
+## Time-lock contract
+
+Source: `contracts/time-lock/src/events.rs` (lock and pause helpers) and
+`contracts/time-lock/src/lib.rs` (`initialize` and the proposal entrypoints publish inline).
+
+| Event | Topics | Data type | Emitted by |
+|---|---|---|---|
+| `time_lock_initialized` | `(Symbol,)` | `Address` (admin) | `initialize` |
+| `LOCKED` | `(Symbol, id: u64)` | `TimeLock` (`status == Active`) | `create_lock` |
+| `RELEASED` | `(Symbol, id: u64)` | `TimeLock` (`status == Released`) | `release` |
+| `CANCELLED` | `(Symbol, id: u64)` | `TimeLock` (`status == Cancelled`) | `cancel_lock` |
+| `PAUSED` | `(Symbol,)` | `()` | `pause` |
+| `UNPAUSED` | `(Symbol,)` | `()` | `unpause` |
+| `timelock_proposed` | `(Symbol, target: Address)` | `TimelockProposal` (`status == Active`) | `propose_timelock` |
+| `timelock_executed` | `(Symbol, target: Address)` | `TimelockProposal` (`status == Executed`) | `execute_timelock` |
+| `timelock_cancelled` | `(Symbol, target: Address)` | `TimelockProposal` (`status == Cancelled`) | `cancel_timelock` |
+
+Lock and pause event names are uppercase because they are built with `symbol_short!`;
+`time_lock_initialized` and the proposal events are built with `Symbol::new` and are
+lowercase. Match names exactly.
+
+**`TimeLock`** (`contracts/time-lock/src/types.rs`): `id: u64`, `depositor: Address`,
+`beneficiary: Address`, `amount: i128`, `release_at: u64`, `status: LockStatus`.
+`LockStatus`: `Active | Released | Cancelled`.
+
+**`TimelockProposal`** (`contracts/time-lock/src/types.rs`): `target: Address`,
+`delay_secs: u64`, `proposed_at: u64`, `executable_at: u64`, `status: TimelockStatus`.
+`TimelockStatus`: `Active | Executed | Cancelled`.
+
+### Notes for indexers
+
+- There is no separate "execution" event for locks. A lock is paid out only by `release`,
+  which emits `RELEASED`.
+- `LOCKED`, `RELEASED` and `CANCELLED` share the lock ID as their second topic, so one
+  lock's history can be streamed by ID and ordered by ledger sequence and event position.
+  `RELEASED` and `CANCELLED` are only emitted for locks in `Active` status.
+- `PAUSED` and `UNPAUSED` carry no admin address and no ID; they are contract-wide.
+  Attribute them from the transaction that emitted them.
+- Proposal events are keyed by `target`, and the payload is the full record after the
+  transition, so `timelock_executed` and `timelock_cancelled` carry the final status
+  directly. Only one active proposal may exist per target at a time.

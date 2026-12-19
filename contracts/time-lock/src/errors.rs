@@ -65,11 +65,17 @@ pub enum TimeLockError {
     LockCountOverflow = 20,
     /// The stored admin may not be demoted below `Role::Admin` (#945).
     AdminRoleLoss = 21,
+    /// No pending admin nomination exists; call `transfer_admin` first (#1116).
+    NoPendingAdminTransfer = 22,
+    /// An admin transfer is already outstanding; accept or cancel it first (#1116).
+    AdminTransferPending = 23,
+    /// `page_size` was zero or exceeded the maximum allowed value (#1117).
+    InvalidPageSize = 24,
 }
 
 impl TimeLockError {
     /// Every error code this contract can return, in discriminant order.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 24] = [
         Self::AlreadyInitialized,
         Self::Unauthorized,
         Self::InsufficientRole,
@@ -91,6 +97,9 @@ impl TimeLockError {
         Self::StateInconsistency,
         Self::LockCountOverflow,
         Self::AdminRoleLoss,
+        Self::NoPendingAdminTransfer,
+        Self::AdminTransferPending,
+        Self::InvalidPageSize,
     ];
 
     /// Numeric error code as reported in `Error(Contract, #n)`.
@@ -129,6 +138,9 @@ impl TimeLockError {
             Self::StateInconsistency => "stored state failed an invariant check",
             Self::LockCountOverflow => "monotonic lock id counter is exhausted",
             Self::AdminRoleLoss => "stored admin cannot lose the admin role",
+            Self::NoPendingAdminTransfer => "no pending admin nomination; call transfer_admin first",
+            Self::AdminTransferPending => "an admin transfer is already outstanding; accept or cancel it first",
+            Self::InvalidPageSize => "page_size must be between 1 and 50 inclusive",
         }
     }
 
@@ -141,7 +153,7 @@ impl TimeLockError {
             | Self::AlreadyReleased
             | Self::StateInconsistency => "state",
             Self::Unauthorized | Self::InsufficientRole | Self::AdminRoleLoss => "authorization",
-            Self::ZeroDuration | Self::ZeroAmount | Self::ZeroDeposit | Self::ZeroDelay => {
+            Self::ZeroDuration | Self::ZeroAmount | Self::ZeroDeposit | Self::ZeroDelay | Self::InvalidPageSize => {
                 "validation"
             }
             Self::LockNotMatured | Self::ContractPaused | Self::TooEarly => "timing",
@@ -150,6 +162,7 @@ impl TimeLockError {
             }
             Self::BeneficiaryMismatch => "ownership",
             Self::TimelockActive | Self::TimelockNotFound | Self::TimelockInactive => "proposal",
+            Self::NoPendingAdminTransfer | Self::AdminTransferPending => "admin",
         }
     }
 }
