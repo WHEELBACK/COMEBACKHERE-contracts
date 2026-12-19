@@ -74,6 +74,8 @@ pub struct TimeLock {
 pub enum DataKey {
     /// Contract administrator address.
     Admin,
+    /// Nominated but not-yet-accepted next admin (#1116).
+    PendingAdmin,
     /// Total number of locks ever created (monotonically increasing).
     LockCount,
     /// Individual lock record keyed by sequential ID.

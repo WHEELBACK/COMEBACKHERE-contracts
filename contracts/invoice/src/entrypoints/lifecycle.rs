@@ -348,6 +348,12 @@ impl InvoiceContract {
         if invoice.status != InvoiceStatus::Pending {
             return Err(InvoiceError::NotPending);
         }
+        // #1152: a Pending invoice whose deadline has already passed is
+        // effectively Expired; reject amendment so expired invoices cannot be
+        // revived by extending their expiry.
+        if env.ledger().timestamp() >= invoice.expires_at {
+            return Err(InvoiceError::Expired);
+        }
 
         let event = InvoiceAmountUpdatedEvent {
             id,
