@@ -173,7 +173,9 @@ each emits an event on every successful call to keep the audit trail complete:
 - `jurisdiction_set` — data `(address: Address, code: Bytes)`. Emitted whenever an
   admin assigns or overwrites the jurisdiction code for `address`. The `code` is the
   raw jurisdiction bytes as stored; the latest `jurisdiction_set` for a given
-  `address` is the effective jurisdiction.
+  `address` is the effective jurisdiction. Codes are 2 or 3 bytes of ASCII
+  uppercase letters or digits (`A`-`Z`, `0`-`9`); lowercase codes are rejected with
+  `InvalidJurisdictionCode`, so every emitted `code` matches that format.
 
 Both events are contract-wide (no second topic), so indexers must decode the data
 payload to key by `tier` or `address` respectively.
