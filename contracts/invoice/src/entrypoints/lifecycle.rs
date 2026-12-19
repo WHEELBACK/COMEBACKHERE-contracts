@@ -9,6 +9,7 @@ use crate::{
     DataKey, Invoice, InvoiceContract, InvoiceContractArgs, InvoiceContractClient, InvoiceError,
     InvoiceStatus, InvoiceSummary, MaybeAddress, MaybeBytes, MAX_PAGE_LIMIT,
 };
+use crate::invoice::StatusTransition;
 use soroban_sdk::{contractimpl, Address, Env, Vec};
 
 /// Upper bound on the number of merchant index entries scanned by
@@ -280,6 +281,29 @@ impl InvoiceContract {
             .persistent()
             .get(&DataKey::PayerIndexCount(payer))
             .unwrap_or(0u64)
+    }
+
+    /// #1136: return the append-only status-transition audit log for `id`.
+    ///
+    /// Each [`StatusTransition`] records the `from` status, the `to` status,
+    /// and the ledger timestamp at which the transition occurred, in the order
+    /// they were appended by [`append_history`].
+    ///
+    /// Returns [`InvoiceError::NotFound`] when no invoice exists for `id`.
+    pub fn get_invoice_history(
+        env: Env,
+        id: u64,
+    ) -> Result<Vec<StatusTransition>, InvoiceError> {
+        // Confirm the invoice exists before returning potentially empty history.
+        if !env.storage().persistent().has(&DataKey::Invoice(id)) {
+            return Err(InvoiceError::NotFound);
+        }
+        let history: Vec<StatusTransition> = env
+            .storage()
+            .persistent()
+            .get(&DataKey::InvoiceHistory(id))
+            .unwrap_or_else(|| Vec::new(&env));
+        Ok(history)
     }
 
     /// Return all IDs currently in the pending index.

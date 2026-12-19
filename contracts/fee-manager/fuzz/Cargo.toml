@@ -28,3 +28,10 @@ path = "fuzz_targets/malicious_caller.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "fee_collection"
+path = "fuzz_targets/fee_collection.rs"
+test = false
+doc = false
+bench = false

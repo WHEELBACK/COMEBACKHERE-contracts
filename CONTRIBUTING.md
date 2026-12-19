@@ -159,6 +159,43 @@ Run all commit hooks manually:
 pre-commit run --all-files
 ```
 
+## WASM size baselines
+
+Each contract in `scripts/baselines/<name>.baseline` records a measured
+byte-count. `scripts/check-wasm-size-baselines.sh` fails when any built WASM
+exceeds its baseline by more than 2 048 bytes (the margin), so size regressions
+are caught before merge.
+
+The `.github/workflows/contract-size.yml` CI job enforces an absolute 64 KiB
+hard ceiling. The baseline script is an additional early-warning layer: it
+catches creeping growth before a contract nears the ceiling.
+
+**To refresh baselines after intentional size changes:**
+
+1. Build and optimize release WASMs:
+
+   ```sh
+   cargo build --target wasm32v1-none --release \
+     -p comebackhere-compliance \
+     -p comebackhere-invoice \
+     -p comebackhere-treasury \
+     -p comebackhere-settlement-workflow
+   for f in target/wasm32v1-none/release/*.wasm; do
+     wasm-opt -Oz --strip-debug --strip-dwarf --vacuum --all-features "$f" -o "$f"
+   done
+   ```
+
+2. Write the new baselines:
+
+   ```sh
+   ./scripts/check-wasm-size-baselines.sh --update
+   ```
+
+3. Commit the updated files under `scripts/baselines/`.
+
+Baseline files should be committed alongside any PR that intentionally grows a
+contract (new entrypoints, storage keys, etc.).
+
 ## ABI snapshots
 
 After changing contract interfaces, regenerate and verify ABI metadata from the `COMEBACKHERE/` repo:

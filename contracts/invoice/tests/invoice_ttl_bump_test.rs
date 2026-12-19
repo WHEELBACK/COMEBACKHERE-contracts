@@ -183,3 +183,85 @@ fn cancel_invoice_bumps_invoice_and_history() {
         INVOICE_TTL_EXTEND_TO
     );
 }
+
+#[test]
+fn release_escrow_bumps_invoice_and_history() {
+    let (env, admin, contract_id, client) = setup();
+    let merchant = Address::generate(&env);
+    let payer = Address::generate(&env);
+    let id = create(&client, &merchant, 0);
+    client.mark_paid(&admin, &id, &payer, &MaybeBytes::None, &MaybeAddress::None);
+    client.release_escrow(&admin, &id);
+
+    assert_eq!(
+        ttl(&env, &contract_id, &DataKey::Invoice(id)),
+        INVOICE_TTL_EXTEND_TO
+    );
+    assert_eq!(
+        ttl(&env, &contract_id, &DataKey::InvoiceHistory(id)),
+        INVOICE_TTL_EXTEND_TO
+    );
+}
+
+#[test]
+fn amend_invoice_bumps_invoice_key() {
+    let (env, _admin, contract_id, client) = setup();
+    let merchant = Address::generate(&env);
+    let id = create(&client, &merchant, 0);
+
+    // Advance ledger so the remaining TTL would have decayed if not bumped.
+    env.as_contract(&contract_id, || {
+        env.storage()
+            .instance()
+            .extend_ttl(INVOICE_TTL_EXTEND_TO, INVOICE_TTL_EXTEND_TO)
+    });
+    let advance = INVOICE_TTL_EXTEND_TO - INVOICE_TTL_THRESHOLD + 1;
+    env.ledger().with_mut(|l| l.sequence_number += advance);
+
+    client.amend_invoice(&merchant, &id, &AMOUNT, &GROSS, &3600);
+
+    assert_eq!(
+        ttl(&env, &contract_id, &DataKey::Invoice(id)),
+        INVOICE_TTL_EXTEND_TO
+    );
+}
+
+#[test]
+fn approve_refund_bumps_invoice_and_history() {
+    let (env, admin, contract_id, client) = setup();
+    let merchant = Address::generate(&env);
+    let payer = Address::generate(&env);
+    let id = create(&client, &merchant, 0);
+    client.mark_paid(&admin, &id, &payer, &MaybeBytes::None, &MaybeAddress::None);
+    client.request_refund(&payer, &id);
+    client.approve_refund(&admin, &id);
+
+    assert_eq!(
+        ttl(&env, &contract_id, &DataKey::Invoice(id)),
+        INVOICE_TTL_EXTEND_TO
+    );
+    assert_eq!(
+        ttl(&env, &contract_id, &DataKey::InvoiceHistory(id)),
+        INVOICE_TTL_EXTEND_TO
+    );
+}
+
+#[test]
+fn reject_refund_bumps_invoice_and_history() {
+    let (env, admin, contract_id, client) = setup();
+    let merchant = Address::generate(&env);
+    let payer = Address::generate(&env);
+    let id = create(&client, &merchant, 0);
+    client.mark_paid(&admin, &id, &payer, &MaybeBytes::None, &MaybeAddress::None);
+    client.request_refund(&payer, &id);
+    client.reject_refund(&admin, &id);
+
+    assert_eq!(
+        ttl(&env, &contract_id, &DataKey::Invoice(id)),
+        INVOICE_TTL_EXTEND_TO
+    );
+    assert_eq!(
+        ttl(&env, &contract_id, &DataKey::InvoiceHistory(id)),
+        INVOICE_TTL_EXTEND_TO
+    );
+}
