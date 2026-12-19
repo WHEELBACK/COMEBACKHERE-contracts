@@ -10,6 +10,7 @@ The Compliance contract manages an allowlist of addresses permitted to interact 
 | `is_allowed` | None | `address: Address` | `bool` | None |
 | `bulk_check_addresses` | None | `addresses: Vec<Address>` | `Vec<bool>` | None |
 | `is_blocked` | None | `address: Address` | `bool` | None |
+| `get_block_reason` | None | `address: Address` | `Option<BlockReason>` | None |
 | `allow_address` | `admin` | `admin: Address, address: Address` | `Result<(), ContractError>` | `Unauthorized`, `ContractPaused` |
 | `block_address` | `admin` or `operator` | `caller: Address, address: Address, reason: Option<Bytes>` | `Result<(), ContractError>` | `Unauthorized`, `AddressIndexFull` |
 | `allow_address_until` | `admin` | `admin: Address, address: Address, expires_at: u64` | `Result<(), ContractError>` | `Unauthorized`, `ContractPaused` |
@@ -128,6 +129,17 @@ before/after numbers behind this read order.
 Unlike `is_allowed`, it does not consult `BlockedUntil` — a block that has auto-expired
 by timestamp still reads as `true` here until `clear_address` (or an equivalent state
 change) clears the `Blocked` key.
+
+## `get_block_reason`
+
+`get_block_reason` returns `Option<BlockReason>` for `address` and requires no auth.
+It reads the raw `BlockReason` storage key directly. Like `is_blocked`, it does not
+consult `BlockedUntil`: when a timed block (`block_address_until`) expires naturally,
+the stored reason is **not** cleared and is still returned. The reason is only
+removed by `clear_address` (or replaced when a new block is placed with a reason).
+Callers should therefore pair `get_block_reason` with `is_allowed` / `is_blocked` to
+determine whether a block is currently in force, rather than treating a non-`None`
+reason as proof of an active block.
 
 ---
 
