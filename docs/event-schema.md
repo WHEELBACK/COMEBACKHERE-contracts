@@ -39,7 +39,8 @@ all entrypoints in `contracts/invoice/src/entrypoints/` call through these helpe
 | Event | Topics | Data type | Emitted by |
 |---|---|---|---|
 | `invoice_created` | `(Symbol, id: u64)` | `InvoiceCreatedEvent` (v2: `id, merchant, amount_usdc, gross_usdc, expires_at, merchant_nonce, token_address`; v1 was the full `Invoice`) | `create_invoice`, `batch_create_invoice` |
-| `invoice_paid` | `(Symbol, id: u64)` | `Invoice` | `mark_paid` |
+| `invoice_paid` | `(Symbol, id: u64)` | `Invoice` | `mark_paid`, `batch_mark_paid` |
+| `refund_network_fee_updated` | `(Symbol,)` | `(old_fee: i128, new_fee: i128)` | `set_refund_network_fee` |
 | `invoice_expired` | `(Symbol, id: u64)` | `Invoice` | `batch_expire` |
 | `invoice_cancelled` | `(Symbol, id: u64)` | `Invoice` | `cancel_invoice` |
 | `invoice_refund_requested` | `(Symbol, id: u64)` | `Invoice` | `request_refund` |

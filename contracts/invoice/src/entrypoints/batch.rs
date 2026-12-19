@@ -168,6 +168,47 @@ impl InvoiceContract {
         Ok(expired_count)
     }
 
+    /// Mark multiple pending invoices as paid. Missing and non-pending IDs are skipped.
+    /// If `payer` is `None`, no invoices are changed and zero is returned.
+    /// The list is capped at `MAX_BATCH_SIZE`.
+    pub fn batch_mark_paid(
+        env: Env,
+        admin: Address,
+        ids: Vec<u64>,
+        payer: Option<Address>,
+        provided_metadata_hash: MaybeBytes,
+        payment_token: MaybeAddress,
+    ) -> Result<u32, InvoiceError> {
+        require_admin(&env, &admin)?;
+        require_not_paused(&env)?;
+        if ids.len() > MAX_BATCH_SIZE {
+            return Err(InvoiceError::BatchTooLarge);
+        }
+
+        let Some(payer) = payer else {
+            return Ok(0);
+        };
+
+        let mut paid_count = 0;
+        for id in ids.iter() {
+            let invoice: Option<Invoice> = env.storage().persistent().get(&DataKey::Invoice(id));
+            if let Some(invoice) = invoice {
+                if invoice.status == InvoiceStatus::Pending {
+                    super::lifecycle::record_payment(
+                        &env,
+                        id,
+                        invoice,
+                        &payer,
+                        provided_metadata_hash.clone(),
+                        payment_token.clone(),
+                    )?;
+                    paid_count += 1;
+                }
+            }
+        }
+        Ok(paid_count)
+    }
+
     /// Cancel several pending invoices belonging to `merchant` in one call (#720).
     ///
     /// Atomic: every id must exist, belong to `merchant`, and be `Pending`, or

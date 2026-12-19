@@ -15,6 +15,52 @@ use soroban_sdk::{contractimpl, Address, Env, Vec};
 /// `get_merchant_pending_count`, keeping the read bounded for large indexes.
 pub const MAX_MERCHANT_PENDING_SCAN: u32 = 500;
 
+pub(super) fn record_payment(
+    env: &Env,
+    id: u64,
+    mut invoice: Invoice,
+    payer: &Address,
+    provided_metadata_hash: MaybeBytes,
+    payment_token: MaybeAddress,
+) -> Result<(), InvoiceError> {
+    require_payer_not_merchant(payer, &invoice.merchant)?;
+
+    if provided_metadata_hash != MaybeBytes::None
+        && provided_metadata_hash != invoice.metadata_hash
+    {
+        return Err(InvoiceError::MetadataMismatch);
+    }
+
+    if let MaybeAddress::Some(expected) = &invoice.token_address {
+        if payment_token != MaybeAddress::Some(expected.clone()) {
+            return Err(InvoiceError::TokenMismatch);
+        }
+    }
+
+    let grace: u64 = env
+        .storage()
+        .instance()
+        .get(&DataKey::GraceWindow)
+        .unwrap_or(0u64);
+    let effective_deadline = invoice
+        .expires_at
+        .checked_add(grace)
+        .unwrap_or(invoice.expires_at);
+    if env.ledger().timestamp() >= effective_deadline {
+        return Err(InvoiceError::Expired);
+    }
+
+    invoice.status = InvoiceStatus::Paid;
+    invoice.paid_at = Some(env.ledger().timestamp());
+    invoice.payer = MaybeAddress::Some(payer.clone());
+    crate::store_invoice(env, &invoice)?;
+    payer_index_add(env, payer, id);
+    pending_index_remove(env, id);
+    append_history(env, id, InvoiceStatus::Pending, InvoiceStatus::Paid);
+    events::invoice_paid(env, id, &invoice);
+    Ok(())
+}
+
 #[contractimpl]
 impl InvoiceContract {
     // --- #58: merchant invoice nonce ---
@@ -81,7 +127,7 @@ impl InvoiceContract {
         require_admin(&env, &admin)?;
         require_not_paused(&env)?;
 
-        let mut invoice: Invoice = env
+        let invoice: Invoice = env
             .storage()
             .persistent()
             .get(&DataKey::Invoice(id))
@@ -91,48 +137,14 @@ impl InvoiceContract {
             return Err(InvoiceError::NotPending);
         }
 
-        // #717: reject self-pay, where the payer is the invoice's own merchant.
-        require_payer_not_merchant(&payer, &invoice.merchant)?;
-
-        if provided_metadata_hash != MaybeBytes::None
-            && provided_metadata_hash != invoice.metadata_hash
-        {
-            return Err(InvoiceError::MetadataMismatch);
-        }
-
-        if let MaybeAddress::Some(expected) = &invoice.token_address {
-            if payment_token != MaybeAddress::Some(expected.clone()) {
-                return Err(InvoiceError::TokenMismatch);
-            }
-        }
-
-        // #55: apply grace window — payment is valid up to expires_at + grace_window
-        let grace: u64 = env
-            .storage()
-            .instance()
-            .get(&DataKey::GraceWindow)
-            .unwrap_or(0u64);
-        let effective_deadline = invoice
-            .expires_at
-            .checked_add(grace)
-            .unwrap_or(invoice.expires_at);
-        if env.ledger().timestamp() >= effective_deadline {
-            return Err(InvoiceError::Expired);
-        }
-
-        invoice.status = InvoiceStatus::Paid;
-        invoice.paid_at = Some(env.ledger().timestamp());
-        invoice.payer = MaybeAddress::Some(payer.clone());
-        crate::store_invoice(&env, &invoice)?;
-        // #711: the payer is recorded once, here, and never reassigned - there
-        // is no entrypoint that moves an invoice to a different payer - so the
-        // payer index never needs migrating. `reject_refund` returns the
-        // invoice to `Paid` with the same payer, leaving the entry valid.
-        payer_index_add(&env, &payer, id);
-        pending_index_remove(&env, id);
-        append_history(&env, id, InvoiceStatus::Pending, InvoiceStatus::Paid);
-        events::invoice_paid(&env, id, &invoice);
-        Ok(())
+        record_payment(
+            &env,
+            id,
+            invoice,
+            &payer,
+            provided_metadata_hash,
+            payment_token,
+        )
     }
 
     // --- #56: escrow release entrypoint ---
