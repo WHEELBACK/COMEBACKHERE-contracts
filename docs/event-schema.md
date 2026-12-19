@@ -194,6 +194,9 @@ Source: `contracts/settlement-workflow/src/lib.rs`.
 |---|---|---|---|
 | `workflow_initialized` | `(Symbol,)` | `(Address, Address, Address)` — `(admin, compliance_id, treasury_id)` | `initialize` |
 | `settlement_workflow_executed` | `(Symbol, settlement_id: u64)` | `(Address, Address)` — `(merchant, token_contract)` | `execute_with_compliance`, `execute_with_compliance_batch` (per settlement actually executed) |
+| `settlement_workflow_paused` | `(Symbol,)` | `Address` (admin) | `pause`, `pause_with_reason` |
+| `settlement_workflow_unpaused` | `(Symbol,)` | `Address` (admin) | `unpause` |
+| `workflow_pause_reason` | `(Symbol,)` | `(Address, Symbol)` — `(admin, reason)` | `pause_with_reason` (immediately after `settlement_workflow_paused`) |
 | `workflow_batch_completed` | `(Symbol,)` | `(requested: u32, executed: u32)` — `(settlement IDs submitted, settlements actually executed)` | `execute_with_compliance_batch` (exactly once per successful call, including when `executed == 0`) |
 | `emergency_pause_configured` | `(Symbol,)` | `(Address, Vec<Address>)` — `(admin, targets)` | `initialize_emergency_pause` |
 | `emergency_pause_completed` | `(Symbol,)` | `(Address, Vec<Address>)` — `(admin, paused)` | `emergency_pause_all` |
