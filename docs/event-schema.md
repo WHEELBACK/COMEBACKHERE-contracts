@@ -285,6 +285,39 @@ message using this table rather than matching on variant names.
 
 ---
 
+## Fee Manager contract
+
+Source: `contracts/fee-manager/src/lib.rs` (single-file contract; no submodules).
+
+| Event | Topics | Data type | Emitted by |
+|---|---|---|---|
+| `deposited` | `(Symbol,)` | `(from: Address, token: Address, amount: i128)` | `deposit` |
+| `fee_rate_updated` | `(Symbol,)` | `(old_rate: u32, new_rate: u32)` — basis points | `update_fee_rate` |
+| `fee_manager_paused` | `(Symbol,)` | `Address` (admin) | `pause` |
+| `fee_manager_unpaused` | `(Symbol,)` | `Address` (admin) | `unpause` |
+| `fees_collected` | `(Symbol,)` | `(token: Address, recipient: Address, amount: i128)` — `amount` is the accumulated fees for `token` that were transferred; the stored balance is reset to 0 | `collect_fees` |
+
+None of these events carry an address or token in a second topic — indexers must
+decode the data payload to key by `token` or `recipient`.
+
+### Fee rate history (old/new payload)
+
+`fee_rate_updated` previously carried only `new_rate`. It now carries
+`(old_rate, new_rate)`, so indexers can reconstruct the rate history without reading
+on-chain state at past ledgers. An unset rate reads as `0`, so the first update reports
+`old_rate = 0`. Update indexer decoding when deploying this version.
+
+`fee_manager_paused` and `fee_manager_unpaused` carry only the admin: the event name
+already encodes the new pause state, and the pause flag is a single boolean.
+
+### Accumulated fees
+
+`fees_collected` is the only event that reduces accumulated fees. Its `amount` is the
+pre-collection balance, so the post-collection balance is always `0`. Collection of a
+zero balance fails with `ZeroBalance` and emits no event.
+
+---
+
 ## Treasury contract
 
 Source: `contracts/treasury/src/{lib,settlements,disputes,deposits,holds,signers}.rs`.
