@@ -198,9 +198,26 @@ pub struct Settlement {
     pub token: MaybeAddress,
 }
 
-#[contracttype]
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Dispute {
+impl Settlement {
+    /// Returns the remaining (unemitted/unexecuted) amount after partial
+    /// execution. (#1128)
+    ///
+    /// Computes `self.amount - executed_amount` using checked arithmetic so an
+    /// `executed_amount` that exceeds `self.amount` returns `None` rather than
+    /// panicking or wrapping.
+    ///
+    /// # Returns
+    /// - `Some(remaining)` where `remaining >= 0` when
+    ///   `executed_amount <= self.amount`.
+    /// - `None` when `executed_amount > self.amount` (would underflow) or when
+    ///   the subtraction overflows (not possible with `i128`, but guarded for
+    ///   correctness).
+    pub fn remaining_amount(&self, executed_amount: i128) -> Option<i128> {
+        self.amount.checked_sub(executed_amount).filter(|&r| r >= 0)
+    }
+}
+
+
     pub id: u64,
     pub settlement_id: u64,
     pub claimant: Address,
@@ -745,6 +762,88 @@ mod tests {
         }
     }
 
+    // ---------------------------------------------------------------------
+    // Settlement::remaining_amount (#1128)
+    // ---------------------------------------------------------------------
+
+    /// Zero executed amount: the full settlement amount remains.
+    #[test]
+    fn remaining_amount_zero_executed_returns_full_amount() {
+        let (env, _client) = setup();
+        let settlement = Settlement {
+            id: 1,
+            merchant_address: Address::generate(&env),
+            amount: 1_000,
+            approvals: Vec::new(&env),
+            approval_weight: 0,
+            status: SettlementStatus::Pending,
+            hold_reason: SettlementHoldReason::None,
+            proposed_at: 0,
+            execution_deadline: 0,
+            token: MaybeAddress::None,
+        };
+        assert_eq!(settlement.remaining_amount(0), Some(1_000));
+    }
+
+    /// Partial execution: remaining equals `amount - executed_amount`.
+    #[test]
+    fn remaining_amount_partial_execution_returns_difference() {
+        let (env, _client) = setup();
+        let settlement = Settlement {
+            id: 2,
+            merchant_address: Address::generate(&env),
+            amount: 1_000,
+            approvals: Vec::new(&env),
+            approval_weight: 0,
+            status: SettlementStatus::PartiallyExecuted,
+            hold_reason: SettlementHoldReason::None,
+            proposed_at: 0,
+            execution_deadline: 0,
+            token: MaybeAddress::None,
+        };
+        assert_eq!(settlement.remaining_amount(400), Some(600));
+    }
+
+    /// Full execution: remaining is exactly zero.
+    #[test]
+    fn remaining_amount_full_execution_returns_zero() {
+        let (env, _client) = setup();
+        let settlement = Settlement {
+            id: 3,
+            merchant_address: Address::generate(&env),
+            amount: 500,
+            approvals: Vec::new(&env),
+            approval_weight: 0,
+            status: SettlementStatus::Executed,
+            hold_reason: SettlementHoldReason::None,
+            proposed_at: 0,
+            execution_deadline: 0,
+            token: MaybeAddress::None,
+        };
+        assert_eq!(settlement.remaining_amount(500), Some(0));
+    }
+
+    /// Executed amount exceeds settlement amount: returns `None` (no underflow).
+    #[test]
+    fn remaining_amount_over_execution_returns_none() {
+        let (env, _client) = setup();
+        let settlement = Settlement {
+            id: 4,
+            merchant_address: Address::generate(&env),
+            amount: 100,
+            approvals: Vec::new(&env),
+            approval_weight: 0,
+            status: SettlementStatus::Pending,
+            hold_reason: SettlementHoldReason::None,
+            proposed_at: 0,
+            execution_deadline: 0,
+            token: MaybeAddress::None,
+        };
+        assert_eq!(settlement.remaining_amount(101), None);
+        assert_eq!(settlement.remaining_amount(i128::MAX), None);
+    }
+
+    /// signer_weight tests follow.
     // ---------------------------------------------------------------------
     // signer_weight
     // ---------------------------------------------------------------------

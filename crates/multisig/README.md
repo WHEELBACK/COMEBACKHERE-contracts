@@ -114,7 +114,7 @@ keeps the helper testable without a full Soroban environment.
 | Type | Description |
 |---|---|
 | `TreasuryError` | Append-only `#[contracterror]` enum, discriminants 1–47. Never renumber variants; see `scripts/check-enum-ordering.sh`. |
-| `Settlement` | A pending payment proposal: amount, merchant, approvals, status, execution deadline, and token. |
+| `Settlement` | A pending payment proposal: amount, merchant, approvals, status, execution deadline, and token. Exposes `remaining_amount(executed: i128) -> Option<i128>` for partial-execution accounting (#1128). |
 | `Dispute` | A raised dispute on a settlement: claimant, counterparty, resolution approvals, and split ratio. |
 | `SignerRotationProposal` | A proposal to replace one signer with another; captures old signer's weight at proposal time. |
 | `SignerChangeProposal` | A timelocked admin change: `SetSigner`, `RemoveSigner`, or `UpdateThreshold`. |
