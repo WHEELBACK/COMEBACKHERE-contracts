@@ -25,6 +25,9 @@ pub enum DataKey {
     Paused,
     /// Granted role symbols per account (instance storage).
     RoleGrants(Address),
+    /// Staged address for the two-step admin transfer (`transfer_admin` /
+    /// `accept_admin`) (instance storage).
+    PendingAdmin,
 }
 
 /// Role-based access control for COMEBACKHERE contracts.
@@ -161,6 +164,69 @@ impl RoleManagerContract {
     /// Returns the stored admin, if `initialize` has been called.
     pub fn get_admin(env: Env) -> Option<Address> {
         env.storage().instance().get(&DataKey::Admin)
+    }
+
+    // -------------------------------------------------------------------------
+    // Two-step admin transfer
+    // -------------------------------------------------------------------------
+
+    /// Initiate a two-step admin transfer. The nominated address must call
+    /// `accept_admin` to complete the handover.
+    ///
+    /// `PendingAdmin` is a plain overwrite, not a queue: calling this again
+    /// before acceptance supersedes the previous nomination, so a lost or
+    /// compromised pending key can be replaced by the current admin without a
+    /// separate expiry mechanism.
+    ///
+    /// Not gated behind pause: admin rotation must stay available during an
+    /// incident, even while grant/revoke is blocked.
+    ///
+    /// Errors: `Unauthorized` (caller is not the stored admin).
+    /// Emits: `admin_transfer_initiated`.
+    pub fn transfer_admin(
+        env: Env,
+        admin: Address,
+        new_admin: Address,
+    ) -> Result<(), RoleManagerError> {
+        roles::require_admin(&env, &admin)?;
+        env.storage()
+            .instance()
+            .set(&DataKey::PendingAdmin, &new_admin);
+        env.events()
+            .publish((Symbol::new(&env, "admin_transfer_initiated"),), new_admin);
+        Ok(())
+    }
+
+    /// Completes the admin transfer started by `transfer_admin`. Must be
+    /// authorized by the pending admin, which becomes the stored admin and
+    /// clears `PendingAdmin`.
+    ///
+    /// Not gated behind pause (see `transfer_admin`).
+    ///
+    /// Errors: `NoPendingAdmin` (no nomination outstanding), `Unauthorized`
+    /// (caller is not the pending admin).
+    /// Emits: `admin_transferred`.
+    pub fn accept_admin(env: Env, new_admin: Address) -> Result<(), RoleManagerError> {
+        new_admin.require_auth();
+        let pending: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::PendingAdmin)
+            .ok_or(RoleManagerError::NoPendingAdmin)?;
+        if pending != new_admin {
+            return Err(RoleManagerError::Unauthorized);
+        }
+        env.storage().instance().set(&DataKey::Admin, &new_admin);
+        env.storage().instance().remove(&DataKey::PendingAdmin);
+        env.events()
+            .publish((Symbol::new(&env, "admin_transferred"),), new_admin);
+        Ok(())
+    }
+
+    /// Returns the staged pending admin for an in-progress transfer, or `None`
+    /// when no nomination is outstanding (including after acceptance).
+    pub fn get_pending_admin(env: Env) -> Option<Address> {
+        env.storage().instance().get(&DataKey::PendingAdmin)
     }
 
     // -------------------------------------------------------------------------
