@@ -77,3 +77,17 @@ compile error rather than a silently narrower type).
 
 Both scripts are pre-commit hooks and run in the `Pre-commit` CI workflow. If you
 add a new error enum behind this macro, all three apply to it automatically.
+
+## Compile-fail UI tests
+
+`tests/ui/` contains compile-fail snapshots validated by `trybuild`:
+
+| File | Scenario covered |
+|---|---|
+| `duplicate_discriminant.rs` | Two variants share the same explicit discriminant — rejected by `#[repr(u32)]` |
+| `missing_discriminant.rs` | A variant omits its explicit discriminant and the implicit value collides with another — rejected by both `#[contracterror]` and `#[repr(u32)]` |
+| `out_of_order_discriminant.rs` | Discriminants are non-monotonic but all explicit and unique — **compiles successfully**; ordering is enforced at CI time by `scripts/check-enum-ordering.sh` rather than by the macro itself |
+
+The `out_of_order_discriminant.rs` case is not a compile-fail test: it passes
+the compiler and is included to document exactly where the macro's static
+enforcement ends and the script-based enforcement begins.
