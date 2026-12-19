@@ -18,9 +18,9 @@ pub enum FeeManagerError {
     /// A fee rate outside the valid [0, 10_000] basis-point range was supplied.
     InvalidFeeRate = 2,
 
-    /// The caller supplied a zero amount where a positive amount is required
-    /// (deposit, collect_fees). Zero-amount operations are rejected explicitly
-    /// rather than silently succeeding.
+    /// The caller supplied a zero or negative amount where a positive amount is
+    /// required (deposit). Such operations are rejected explicitly rather than
+    /// silently succeeding.
     ZeroAmount = 3,
 
     /// A signed integer arithmetic operation (checked_add / checked_sub) overflowed.
@@ -35,4 +35,7 @@ pub enum FeeManagerError {
 
     /// A state-mutating call was made while the contract is paused.
     ContractPaused = 7,
+
+    /// `accept_admin` was called but no admin transfer has been nominated.
+    NoPendingAdmin = 8,
 }

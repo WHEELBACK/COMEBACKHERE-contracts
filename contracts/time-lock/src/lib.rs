@@ -10,7 +10,7 @@ mod types;
 pub use errors::{category_for, message_for, TimeLockError};
 pub use types::{DataKey, LockStatus, Role, TimeLock, TimelockProposal, TimelockStatus};
 
-use soroban_sdk::{contract, contractimpl, Address, Env, String, Symbol};
+use soroban_sdk::{contract, contractimpl, Address, Env, String, Symbol, Vec};
 
 #[contract]
 pub struct TimeLockContract;
@@ -193,9 +193,108 @@ impl TimeLockContract {
         invariants::get_lock(&env, lock_id)
     }
 
+    /// Return a page of lock records ordered by ascending lock ID.
+    ///
+    /// `page_size` must be in 1..=50; `start_id` is the first lock ID to
+    /// include (1-based, matches the monotonic counter). Returns an empty vec
+    /// when `start_id` exceeds the total lock count or no locks exist yet.
+    /// Corrupt records are silently skipped so a single bad entry does not
+    /// block enumeration of the rest of the page (#1117).
+    pub fn get_locks_page(
+        env: Env,
+        start_id: u64,
+        page_size: u32,
+    ) -> Result<Vec<TimeLock>, TimeLockError> {
+        if page_size == 0 || page_size > 50 {
+            return Err(TimeLockError::InvalidPageSize);
+        }
+        let count: u64 = env
+            .storage()
+            .instance()
+            .get(&DataKey::LockCount)
+            .ok_or(TimeLockError::StateInconsistency)?;
+        let mut locks = Vec::new(&env);
+        if start_id == 0 || start_id > count {
+            return Ok(locks);
+        }
+        let end_id = count.min(start_id.saturating_add(page_size as u64 - 1));
+        for id in start_id..=end_id {
+            if let Ok(lock) = invariants::get_lock(&env, id) {
+                locks.push_back(lock);
+            }
+        }
+        Ok(locks)
+    }
+
     // -------------------------------------------------------------------------
-    // Issue #949: Generic timelocked proposal lifecycle
+    // Issue #1116: Two-step admin transfer
     // -------------------------------------------------------------------------
+
+    /// Nominate `new_admin` as the pending next admin.
+    ///
+    /// Only the current admin may call this. Fails with `AdminTransferPending`
+    /// if a nomination is already outstanding. The existing admin retains full
+    /// control until `new_admin` calls `accept_admin`.
+    pub fn transfer_admin(
+        env: Env,
+        admin: Address,
+        new_admin: Address,
+    ) -> Result<(), TimeLockError> {
+        Self::require_admin(&env, &admin)?;
+        if env
+            .storage()
+            .instance()
+            .has(&DataKey::PendingAdmin)
+        {
+            return Err(TimeLockError::AdminTransferPending);
+        }
+        env.storage()
+            .instance()
+            .set(&DataKey::PendingAdmin, &new_admin);
+        events::admin_transfer_initiated(&env, &new_admin);
+        Ok(())
+    }
+
+    /// Accept the pending admin nomination.
+    ///
+    /// Must be called by the address that was nominated via `transfer_admin`.
+    /// On success the caller becomes admin, the old admin is demoted to
+    /// `Role::None`, and the pending nomination is cleared (#1116, #945).
+    pub fn accept_admin(env: Env, new_admin: Address) -> Result<(), TimeLockError> {
+        new_admin.require_auth();
+        let pending: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::PendingAdmin)
+            .ok_or(TimeLockError::NoPendingAdminTransfer)?;
+        if pending != new_admin {
+            return Err(TimeLockError::Unauthorized);
+        }
+        // Rotate the admin role: demote the old admin, promote the new one.
+        let old_admin: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::Admin)
+            .ok_or(TimeLockError::StateInconsistency)?;
+        env.storage()
+            .instance()
+            .set(&DataKey::Role(old_admin), &Role::None);
+        env.storage()
+            .instance()
+            .set(&DataKey::Admin, &new_admin);
+        env.storage()
+            .instance()
+            .set(&DataKey::Role(new_admin.clone()), &Role::Admin);
+        env.storage()
+            .instance()
+            .remove(&DataKey::PendingAdmin);
+        // Verify invariants are intact after the rotation (#945).
+        invariants::check(&env)?;
+        events::admin_transferred(&env, &new_admin);
+        Ok(())
+    }
+
+
 
     /// Queues a timelocked proposal on `target` (admin-only).
     pub fn propose_timelock(
