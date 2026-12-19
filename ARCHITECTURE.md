@@ -28,6 +28,7 @@ This document describes the protocol-level design of the three COMEBACKHERE smar
 | **Invoice** | `contracts/invoice` | Invoice state machine and escrow lifecycle |
 | **Treasury** | `contracts/treasury` | 2-of-3 multi-sig settlement approval and token transfer |
 | **Compliance** | `contracts/compliance` | Admin-managed allow/block list for addresses |
+| **Access Control** | `contracts/access-control` | Role registry with per-role admin accounts; role assertions for other contracts. See [its README](contracts/access-control/README.md) |
 
 ---
 
