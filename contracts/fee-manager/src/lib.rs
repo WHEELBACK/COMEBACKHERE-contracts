@@ -308,12 +308,17 @@ impl FeeManagerContract {
     /// - [`FeeManagerError::InvalidFeeRate`] if `new_rate > 10_000`.
     ///
     /// # Events
-    /// Publishes `("fee_rate_updated",) → new_rate`.
+    /// Publishes `("fee_rate_updated",) → (old_rate, new_rate)`.
     pub fn update_fee_rate(env: Env, admin: Address, new_rate: u32) -> Result<(), FeeManagerError> {
         require_admin(&env, &admin);
         if new_rate > 10_000 {
             return Err(FeeManagerError::InvalidFeeRate);
         }
+        let old_rate: u32 = env
+            .storage()
+            .instance()
+            .get(&DataKey::FeeRateBps)
+            .unwrap_or(0);
         env.storage()
             .instance()
             .set(&DataKey::FeeRateBps, &new_rate);
@@ -324,8 +329,10 @@ impl FeeManagerContract {
         // Issue #900 — verify invariants after every state mutation.
         verify_invariants(&env);
 
-        env.events()
-            .publish((Symbol::new(&env, "fee_rate_updated"),), new_rate);
+        env.events().publish(
+            (Symbol::new(&env, "fee_rate_updated"),),
+            (old_rate, new_rate),
+        );
         Ok(())
     }
 
