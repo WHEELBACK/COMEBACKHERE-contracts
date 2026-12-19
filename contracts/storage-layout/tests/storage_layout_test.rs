@@ -4,10 +4,14 @@
 //!   * #961 — host memory / CPU instruction metering.
 //!   * #963 — strict invariant verification (typed errors, no state mutation).
 //!   * #966 — zero-balance edge cases must not panic contract execution.
+//!   * #1121 — schema version is written at init and readable via
+//!     `get_schema_version`.
 
 use soroban_sdk::{testutils::Address as _, Address, Env};
 
-use storage_layout::{StorageLayoutContract, StorageLayoutContractClient, StorageLayoutError};
+use storage_layout::{
+    StorageLayoutContract, StorageLayoutContractClient, StorageLayoutError, SCHEMA_VERSION,
+};
 
 fn setup<'a>(env: &'a Env) -> (StorageLayoutContractClient<'a>, Address) {
     let contract_id = env.register(StorageLayoutContract, ());
@@ -164,4 +168,134 @@ fn overflow_protection_on_i128_max() {
         Err(Ok(StorageLayoutError::InvalidAmount))
     );
     assert_eq!(client.get_balance(&user), i128::MAX);
+}
+
+// ---------------------------------------------------------------------------
+// #1121: get_schema_version tests.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn get_schema_version_returns_current_version_after_init() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, _user) = setup(&env);
+    // `setup` calls `initialize`, so the version must be readable.
+    assert_eq!(client.get_schema_version(), SCHEMA_VERSION);
+}
+
+#[test]
+fn get_schema_version_before_init_returns_not_initialized() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let contract_id = env.register(StorageLayoutContract, ());
+    let client = StorageLayoutContractClient::new(&env, &contract_id);
+    // No `initialize` call — must fail with NotInitialized.
+    assert_eq!(
+        client.try_get_schema_version(),
+        Err(Ok(StorageLayoutError::NotInitialized))
+    );
+}
+
+#[test]
+fn schema_version_is_stable_across_balance_mutations() {
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, user) = setup(&env);
+
+    let v = client.get_schema_version();
+    client.set_balance(&user, &100);
+    client.adjust_balance(&user, &50);
+    client.clear_balance(&user);
+    // Balance mutations must not change the schema version.
+    assert_eq!(client.get_schema_version(), v);
+}
+
+// ---------------------------------------------------------------------------
+// #1122: event emission tests for balance mutations.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn set_balance_emits_balance_set_event() {
+    use soroban_sdk::testutils::Events as _;
+    use soroban_sdk::Symbol;
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, user) = setup(&env);
+
+    client.set_balance(&user, &77);
+
+    let events = env.events().all();
+    // Find a balance_set event.
+    let found = events.iter().any(|(_contract, topics, _data)| {
+        topics.get(0).map_or(false, |t| {
+            t == soroban_sdk::Val::from(Symbol::new(&env, "balance_set"))
+        })
+    });
+    assert!(found, "expected a balance_set event after set_balance");
+}
+
+#[test]
+fn adjust_balance_emits_balance_adjusted_event() {
+    use soroban_sdk::testutils::Events as _;
+    use soroban_sdk::Symbol;
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, user) = setup(&env);
+
+    client.set_balance(&user, &10);
+    env.events().all(); // consume existing events
+    client.adjust_balance(&user, &5);
+
+    let events = env.events().all();
+    let found = events.iter().any(|(_contract, topics, _data)| {
+        topics.get(0).map_or(false, |t| {
+            t == soroban_sdk::Val::from(Symbol::new(&env, "balance_adjusted"))
+        })
+    });
+    assert!(found, "expected a balance_adjusted event after adjust_balance");
+}
+
+#[test]
+fn clear_balance_emits_balance_cleared_event() {
+    use soroban_sdk::testutils::Events as _;
+    use soroban_sdk::Symbol;
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, user) = setup(&env);
+
+    client.set_balance(&user, &50);
+    client.clear_balance(&user);
+
+    let events = env.events().all();
+    let found = events.iter().any(|(_contract, topics, _data)| {
+        topics.get(0).map_or(false, |t| {
+            t == soroban_sdk::Val::from(Symbol::new(&env, "balance_cleared"))
+        })
+    });
+    assert!(found, "expected a balance_cleared event after clear_balance");
+}
+
+#[test]
+fn adjust_balance_zero_delta_emits_no_event() {
+    use soroban_sdk::testutils::Events as _;
+    use soroban_sdk::Symbol;
+    let env = Env::default();
+    env.mock_all_auths();
+    let (client, user) = setup(&env);
+    client.set_balance(&user, &10);
+    // Drain event queue.
+    let _ = env.events().all();
+
+    client.adjust_balance(&user, &0);
+
+    let events = env.events().all();
+    let found = events.iter().any(|(_contract, topics, _data)| {
+        topics.get(0).map_or(false, |t| {
+            t == soroban_sdk::Val::from(Symbol::new(&env, "balance_adjusted"))
+        })
+    });
+    assert!(
+        !found,
+        "zero-delta adjust_balance must not emit a balance_adjusted event"
+    );
 }

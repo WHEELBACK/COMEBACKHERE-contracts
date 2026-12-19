@@ -174,6 +174,24 @@ contract's `get_schema_version` entrypoint.
 - The key is an appended variant, so no existing variant was renumbered,
   reordered or repurposed and previously stored data keeps its meaning.
 
+### Storage-layout schema version key (issue #1121)
+
+The `storage-layout` contract now exposes a schema version via
+`get_schema_version` and the `DataKey::SchemaVersion` instance-storage key,
+initialized in `initialize` to the crate's current `SCHEMA_VERSION` constant
+(`1` for this release).
+
+- `DataKey::SchemaVersion` — an instance-storage key holding a `u32`, written
+  once at `initialize` time and never mutated. Readable via
+  `get_schema_version`.
+- Clients can call `get_schema_version` to detect which ABI generation they
+  are talking to before attempting any storage migration or layout change.
+- The key is an appended variant at the end of `DataKey` (position 4), so no
+  existing variant was renumbered, reordered or repurposed and previously
+  stored data keeps its meaning.
+- `get_schema_version` returns `StorageLayoutError::NotInitialized` if the
+  contract has not yet been initialized, so clients must call `initialize`
+  before reading the version.
 ### Schema version key — settlement workflow
 
 The settlement workflow exposes the same `get_schema_version` entrypoint as

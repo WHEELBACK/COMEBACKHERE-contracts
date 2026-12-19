@@ -5,7 +5,10 @@ mod errors;
 
 pub use errors::EventEmitterError;
 
-use soroban_sdk::{contract, contractimpl, contracttype, Address, Env, Symbol};
+use soroban_sdk::{contract, contractimpl, contracttype, Address, Bytes, Env, Symbol};
+
+/// Maximum payload size in bytes for a single event. (#1120)
+pub const MAX_PAYLOAD_BYTES: u32 = 65_536;
 
 /// The emission record stored per settlement ID.
 #[contracttype]
@@ -17,6 +20,34 @@ pub struct EmissionRecord {
     pub emitted_amount: i128,
     /// Ledger timestamp of the last update.
     pub last_updated: u64,
+}
+
+/// A registered event schema. (#1120)
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EventSchema {
+    /// Unique schema identifier.
+    pub schema_id: u64,
+    /// Human-readable topic name.
+    pub topic: Symbol,
+    /// Maximum allowed payload size for events under this schema.
+    pub max_payload_bytes: u32,
+}
+
+/// A stored event record. (#1120)
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EventRecord {
+    /// Unique event identifier.
+    pub event_id: u64,
+    /// Schema this event belongs to.
+    pub schema_id: u64,
+    /// Event payload bytes.
+    pub payload: Bytes,
+    /// Whether this event has been revoked.
+    pub revoked: bool,
+    /// Ledger timestamp at creation.
+    pub created_at: u64,
 }
 
 /// Storage keys for the event-emitter contract.
@@ -35,6 +66,10 @@ pub enum DataKey {
     /// Settlement agents authorized to emit partial-settlement events
     /// (instance storage). (#951)
     SettlementAgent(Address),
+    /// Stored event record per event ID. (#1120)
+    Event(u64),
+    /// Stored schema per schema ID. (#1120)
+    Schema(u64),
 }
 
 #[contract]
@@ -246,5 +281,132 @@ impl EventEmitterContract {
             .instance()
             .get(&DataKey::SettlementAgent(agent))
             .unwrap_or(false)
+    }
+
+    // -----------------------------------------------------------------------
+    // #1120: emit_event, register_schema, revoke_event with validation.
+    // -----------------------------------------------------------------------
+
+    /// Registers a new event schema (admin-only). (#1120)
+    ///
+    /// The `topic` symbol must be non-empty. `max_payload_bytes` must be
+    /// greater than zero and no greater than [`MAX_PAYLOAD_BYTES`].
+    ///
+    /// Errors: `Unauthorized`, `InvalidInput`.
+    /// Emits: `schema_registered`.
+    pub fn register_schema(
+        env: Env,
+        admin: Address,
+        schema_id: u64,
+        topic: Symbol,
+        max_payload_bytes: u32,
+    ) -> Result<(), EventEmitterError> {
+        require_admin(&env, &admin)?;
+        if schema_id == 0 {
+            return Err(EventEmitterError::InvalidInput);
+        }
+        // A Symbol with zero characters is effectively empty.
+        if topic.len() == 0 {
+            return Err(EventEmitterError::InvalidInput);
+        }
+        if max_payload_bytes == 0 || max_payload_bytes > MAX_PAYLOAD_BYTES {
+            return Err(EventEmitterError::InvalidInput);
+        }
+        let schema = EventSchema {
+            schema_id,
+            topic: topic.clone(),
+            max_payload_bytes,
+        };
+        env.storage()
+            .instance()
+            .set(&DataKey::Schema(schema_id), &schema);
+        env.events().publish(
+            (Symbol::new(&env, "schema_registered"), schema_id),
+            schema,
+        );
+        Ok(())
+    }
+
+    /// Emits an event record for `event_id` under `schema_id`. (#1120)
+    ///
+    /// Validation:
+    /// - `event_id` must be non-zero.
+    /// - `schema_id` must reference a registered schema.
+    /// - `payload` length must not exceed the schema's `max_payload_bytes`
+    ///   (returns `PayloadTooLarge` when it does).
+    /// - An event with `event_id` must not already exist (`DuplicateEvent`).
+    ///
+    /// Errors: `Unauthorized`, `InvalidInput`, `SchemaNotFound`,
+    ///         `PayloadTooLarge`, `DuplicateEvent`.
+    /// Emits: `event_emitted`.
+    pub fn emit_event(
+        env: Env,
+        admin: Address,
+        event_id: u64,
+        schema_id: u64,
+        payload: Bytes,
+    ) -> Result<(), EventEmitterError> {
+        require_admin(&env, &admin)?;
+        if event_id == 0 {
+            return Err(EventEmitterError::InvalidInput);
+        }
+        // Look up schema; fail with SchemaNotFound if absent.
+        let schema: EventSchema = env
+            .storage()
+            .instance()
+            .get(&DataKey::Schema(schema_id))
+            .ok_or(EventEmitterError::SchemaNotFound)?;
+        // Payload size check — at max is allowed, above max is PayloadTooLarge.
+        if payload.len() > schema.max_payload_bytes {
+            return Err(EventEmitterError::PayloadTooLarge);
+        }
+        // Idempotency guard.
+        if env.storage().instance().has(&DataKey::Event(event_id)) {
+            return Err(EventEmitterError::DuplicateEvent);
+        }
+        let record = EventRecord {
+            event_id,
+            schema_id,
+            payload: payload.clone(),
+            revoked: false,
+            created_at: env.ledger().timestamp(),
+        };
+        env.storage()
+            .instance()
+            .set(&DataKey::Event(event_id), &record);
+        env.events().publish(
+            (Symbol::new(&env, "event_emitted"), event_id),
+            record,
+        );
+        Ok(())
+    }
+
+    /// Revokes the event identified by `event_id` (admin-only). (#1120)
+    ///
+    /// Errors: `Unauthorized`, `EventNotFound`, `EventAlreadyRevoked`.
+    /// Emits: `event_revoked`.
+    pub fn revoke_event(
+        env: Env,
+        admin: Address,
+        event_id: u64,
+    ) -> Result<(), EventEmitterError> {
+        require_admin(&env, &admin)?;
+        let mut record: EventRecord = env
+            .storage()
+            .instance()
+            .get(&DataKey::Event(event_id))
+            .ok_or(EventEmitterError::EventNotFound)?;
+        if record.revoked {
+            return Err(EventEmitterError::EventAlreadyRevoked);
+        }
+        record.revoked = true;
+        env.storage()
+            .instance()
+            .set(&DataKey::Event(event_id), &record);
+        env.events().publish(
+            (Symbol::new(&env, "event_revoked"), event_id),
+            admin,
+        );
+        Ok(())
     }
 }
