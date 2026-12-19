@@ -93,6 +93,9 @@ sequenceDiagram
 | `PayerIndexCount(Address)` | Persistent | `u64` | Number of invoices recorded in a payer's index (#711) |
 | `PayerIndexEntry(Address, u64)` | Persistent | `u64` | Payer → invoice ID index, appended in `mark_paid` order; capped at `MAX_PAYER_INDEX_ENTRIES` per payer (#711) |
 | `TotalRefunded` | Persistent | `i128` | Cumulative gross refund amount issued by the contract, incremented in `process_refund` with checked arithmetic; appended at the end of the enum per the append-only rule (#1154) |
+| `CreationCooldown` | Instance | `u64` | Minimum seconds between successive merchant creations; set via `set_creation_cooldown`, read via `get_creation_cooldown`, enforced by `create_invoice`/`batch_create_invoice` (#1140) |
+| `LastCreatedAt(Address)` | Persistent | `u64` | Ledger timestamp of a merchant's latest creation; the anchor the creation cooldown measures from (#1140) |
+| `SchemaVersion` | Instance | `u32` | Storage/ABI schema generation, written once in `initialize` and read via `get_schema_version` (#1139) |
 
 ### Treasury (`contracts/treasury`)
 
@@ -131,7 +134,7 @@ sequenceDiagram
 
 Each contract defines error codes via a `#[contracterror]` enum. New variants **must** be appended at the end (highest numeric value) to preserve on-chain backwards compatibility — existing contracts and clients may depend on the current ordinal positions.
 
-### Invoice Contract (`InvoiceError` — range 1..=28)
+### Invoice Contract (`InvoiceError` — range 1..=37)
 
 | Code | Name | Description |
 |---|---|---|
@@ -163,6 +166,15 @@ Each contract defines error codes via a `#[contracterror]` enum. New variants **
 | 26 | `RefundTokenNotSet` | Refund payout attempted on an invoice created without a `token_address` (#70) |
 | 27 | `RefundFeeTooHigh` | `fee_bps` above `MAX_REFUND_FEE_BPS` (10_000 bps = 100%); rejected before the payout transfer is attempted (#71) |
 | 28 | `ArithmeticOverflow` | Refund fee arithmetic exceeded `i128`; unreachable for any in-range input, kept as a typed backstop so a bound change fails as an error rather than a trap (#71) |
+| 29 | `DiscountExceedsAmount` | Discount amount exceeds the invoice amount (#708) |
+| 30 | `DiscountDeadlineAfterExpiry` | Discount deadline falls after the invoice expiry (#708) |
+| 31 | `MemoTooLong` | Memo exceeds `MAX_MEMO_BYTES` (#709) |
+| 32 | `RefundWindowClosed` | Refund requested after the refund window elapsed (#702) |
+| 33 | `SelfPayNotAllowed` | Payer equals the invoice merchant (#717) |
+| 34 | `TemplateDisabled` | Invoice template is deactivated (#694) |
+| 35 | `InvalidLateFee` | Late fee exceeds the 10_000 bps cap (#704) |
+| 36 | `InvariantViolation` | Invoice write would violate a contract invariant (#882) |
+| 37 | `CooldownTooLong` | `set_creation_cooldown` value exceeds `MAX_CREATION_COOLDOWN_SECONDS` (30 days) (#1140) |
 
 ### Treasury Contract (`TreasuryError` — range 1..=47)
 

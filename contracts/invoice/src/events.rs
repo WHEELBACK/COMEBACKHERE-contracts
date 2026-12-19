@@ -224,6 +224,33 @@ pub fn refund_window_updated(env: &Env, event: &RefundWindowUpdatedEvent) {
     );
 }
 
+/// Emitted when the admin changes the merchant creation cooldown (#1140).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CreationCooldownUpdatedEvent {
+    pub old_seconds: u64,
+    pub new_seconds: u64,
+}
+
+pub fn creation_cooldown_updated(env: &Env, event: &CreationCooldownUpdatedEvent) {
+    env.events().publish(
+        (Symbol::new(env, "creation_cooldown_updated"),),
+        event.clone(),
+    );
+}
+
+/// Emitted after an admin-authorized in-place WASM upgrade (#1138).
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ContractUpgradedEvent {
+    pub admin: Address,
+}
+
+pub fn contract_upgraded(env: &Env, admin: &Address) {
+    env.events()
+        .publish((Symbol::new(env, "contract_upgraded"),), admin.clone());
+}
+
 pub fn invoice_amended(env: &Env, event: &InvoiceAmountUpdatedEvent) {
     env.events().publish(
         (Symbol::new(env, "invoice_amended"), event.id),

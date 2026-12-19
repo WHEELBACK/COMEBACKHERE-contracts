@@ -85,6 +85,8 @@ declare_contract_error! {
         InvalidLateFee = 35,
         /// Invoice write would violate a contract invariant (#882).
         InvariantViolation = 36,
+        /// Creation cooldown configuration exceeds the documented maximum (#1140).
+        CooldownTooLong = 37,
     }
 }
 

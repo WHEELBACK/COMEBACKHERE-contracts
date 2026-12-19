@@ -16,7 +16,8 @@ mod template;
 mod validation;
 
 pub use events::{
-    EscrowReleasedEvent, GraceWindowUpdatedEvent, InvoiceAmountUpdatedEvent, InvoiceCreatedEvent,
+    ContractUpgradedEvent, CreationCooldownUpdatedEvent, EscrowReleasedEvent,
+    GraceWindowUpdatedEvent, InvoiceAmountUpdatedEvent, InvoiceCreatedEvent,
     InvoiceExpiryExtendedEvent, InvoiceTransferredEvent, MaxOpenInvoicesUpdatedEvent,
     MerchantMaxOpenInvoicesUpdatedEvent, RefundNetworkFeeUpdatedEvent, RefundProcessedEvent,
     RefundWindowUpdatedEvent,
@@ -26,8 +27,9 @@ pub use invoice::StatusTransition;
 pub use invoice::{
     BatchInvoiceParams, DataKey, Invoice, InvoiceError, InvoiceErrorCategory, InvoiceRole,
     InvoiceStatus, InvoiceSummary, MaybeAddress, MaybeBytes, MaybeU64, RefundStatus,
-    INVOICE_TTL_EXTEND_TO, INVOICE_TTL_THRESHOLD, MAX_BATCH_EXPIRE, MAX_BATCH_SIZE,
-    MAX_LATE_FEE_BPS, MAX_PAGE_LIMIT, MAX_PAYER_INDEX_ENTRIES,
+    CURRENT_SCHEMA_VERSION, INVOICE_TTL_EXTEND_TO, INVOICE_TTL_THRESHOLD, MAX_BATCH_EXPIRE,
+    MAX_BATCH_SIZE, MAX_CREATION_COOLDOWN_SECONDS, MAX_LATE_FEE_BPS, MAX_PAGE_LIMIT,
+    MAX_PAYER_INDEX_ENTRIES,
 };
 pub use refund::{
     calculate_net_refund, calculate_net_refund_with_network_fee, refund_recipient,
@@ -237,6 +239,43 @@ pub(crate) fn refund_request_index_page(env: &Env, start: u32, limit: u32) -> Ve
         }
     }
     page
+}
+
+/// Rejects a creation call that lands inside the merchant's cooldown window
+/// (#1140). A `CreationCooldown` of zero (the default) disables the check, so
+/// behavior is unchanged until an admin sets a value via
+/// `set_creation_cooldown`.
+pub(crate) fn require_creation_cooldown_elapsed(
+    env: &Env,
+    merchant: &Address,
+) -> Result<(), InvoiceError> {
+    let cooldown: u64 = env
+        .storage()
+        .instance()
+        .get(&DataKey::CreationCooldown)
+        .unwrap_or(0u64);
+    if cooldown == 0 {
+        return Ok(());
+    }
+    let last: u64 = env
+        .storage()
+        .persistent()
+        .get(&DataKey::LastCreatedAt(merchant.clone()))
+        .unwrap_or(0u64);
+    if env.ledger().timestamp() < last.saturating_add(cooldown) {
+        return Err(InvoiceError::CooldownActive);
+    }
+    Ok(())
+}
+
+/// Records `now` as the merchant's latest creation timestamp (#1140), the
+/// anchor the cooldown check measures from.
+pub(crate) fn record_creation_timestamp(env: &Env, merchant: &Address) {
+    let key = DataKey::LastCreatedAt(merchant.clone());
+    env.storage()
+        .persistent()
+        .set(&key, &env.ledger().timestamp());
+    bump_persistent(env, &key);
 }
 
 /// Records `id` in `payer`'s index (#711).

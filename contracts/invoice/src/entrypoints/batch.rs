@@ -70,6 +70,10 @@ impl InvoiceContract {
             .get(&merchant_count_key)
             .unwrap_or(0);
 
+        // #1140: a batch is one creation action, so the cooldown is checked
+        // once for the whole call rather than per element.
+        crate::require_creation_cooldown_elapsed(&env, &merchant)?;
+
         let mut ids = Vec::new(&env);
         for p in params.iter() {
             let id = count
@@ -125,6 +129,9 @@ impl InvoiceContract {
                 .set(&merchant_count_key, &merchant_count);
             crate::bump_persistent(&env, &merchant_count_key);
             pending_index_add_many(&env, &ids);
+            // #1140: the whole batch counts as one creation for cooldown
+            // purposes, anchored at the batch's ledger timestamp.
+            crate::record_creation_timestamp(&env, &merchant);
         }
         Ok(ids)
     }

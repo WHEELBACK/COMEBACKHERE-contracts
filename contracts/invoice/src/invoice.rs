@@ -45,6 +45,21 @@ pub const MAX_PAGE_LIMIT: u32 = 100;
 /// `invoice_paid` event stream rather than rely on the payer index.
 pub const MAX_PAYER_INDEX_ENTRIES: u64 = 500;
 
+/// Storage schema version written by the invoice contract's `initialize` and
+/// read by `get_schema_version` (#1139), mirroring
+/// `compliance::get_schema_version` and treasury's `SCHEMA_VERSION`.
+///
+/// v2 is the current generation: the `invoice_created` event payload and the
+/// `Invoice` record carry `token_address` (see docs/event-schema.md), so a
+/// client reading `1` is talking to a pre-token deployment.
+pub const CURRENT_SCHEMA_VERSION: u32 = 2;
+
+/// Maximum creation-cooldown value (seconds) accepted by
+/// `set_creation_cooldown` (#1140). Thirty days: long enough to rate-limit any
+/// storefront, short enough that a mis-keyed admin cannot lock merchants out of
+/// invoice creation for an unbounded period.
+pub const MAX_CREATION_COOLDOWN_SECONDS: u64 = 30 * 86_400;
+
 /// Lifecycle status of an invoice.
 ///
 /// The typical happy path is: `Pending` → `Paid` → `Released`.
@@ -379,6 +394,10 @@ pub enum DataKey {
     /// (#1162). Maintained by `refund_request_index_add` / `_remove` in
     /// `lib.rs`; read via `get_refund_requested_ids_page`.
     RefundRequestIndex,
+    /// Storage schema generation of this deployment (#1139): a `u32` written
+    /// once by `initialize` and read by `get_schema_version`. Never mutated
+    /// afterwards; a version bump is an explicit upgrade-time decision.
+    SchemaVersion,
 }
 
 /// Granular roles that may modify a subset of the contract's parameters

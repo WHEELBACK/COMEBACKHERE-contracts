@@ -51,7 +51,7 @@ crates/
 
 | Contract / Crate    | Purpose                                                                                      |
 | ------------------- | -------------------------------------------------------------------------------------------- |
-| `invoice`           | Manages invoice creation, escrow state, and payment confirmation; read entrypoints include `get_invoice_age_seconds`, `get_payer_invoice_count`, and `get_refund_requested_ids_page` |
+| `invoice`           | Manages invoice creation, escrow state, and payment confirmation; read entrypoints include `get_invoice_age_seconds`, `get_payer_invoice_count`, `get_pending_ids_page`, and `get_refund_requested_ids_page`; admin entrypoints include `upgrade` and `set_creation_cooldown` |
 | `treasury`          | Handles secure multi-signature settlement approvals (2-of-3)                                 |
 | `compliance`        | Maintains protocol allowlists, blocklists, and Merkle-root bulk imports                      |
 | `access-control`    | Role registry (`has_role`, `grant_role`, `revoke_role`) with per-role admin accounts, and `require_role` / `require_any_role` / `require_all_roles` assertions for other contracts — see [`contracts/access-control/README.md`](contracts/access-control/README.md) |

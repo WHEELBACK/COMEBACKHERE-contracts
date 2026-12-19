@@ -11,7 +11,7 @@ use crate::InvoiceError;
 impl InvoiceError {
     /// Every variant, in discriminant order. Useful for clients building a
     /// code → message table and for exhaustive tests.
-    pub const ALL: [InvoiceError; 36] = [
+    pub const ALL: [InvoiceError; 37] = [
         InvoiceError::Unauthorized,
         InvoiceError::ContractPaused,
         InvoiceError::InvalidAmount,
@@ -48,6 +48,7 @@ impl InvoiceError {
         InvoiceError::TemplateDisabled,
         InvoiceError::InvalidLateFee,
         InvoiceError::InvariantViolation,
+        InvoiceError::CooldownTooLong,
     ];
 
     /// The stable numeric code surfaced on-chain for this error.
@@ -101,6 +102,7 @@ impl InvoiceError {
             TemplateDisabled => "The invoice template is disabled.",
             InvalidLateFee => "The late fee exceeds 100%.",
             InvariantViolation => "The invoice state is internally inconsistent.",
+            CooldownTooLong => "The creation cooldown exceeds the allowed maximum.",
         }
     }
 }
