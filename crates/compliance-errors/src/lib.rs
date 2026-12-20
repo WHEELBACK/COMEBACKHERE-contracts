@@ -39,5 +39,7 @@ declare_contract_error! {
         /// partial-settlement headroom computation (`limit - amount`) underflow
         /// below zero (#887).
         InvalidTierLimit = 12,
+        /// A Merkle blocklist proof was empty or exceeded the maximum length.
+        MalformedProof = 13,
     }
 }

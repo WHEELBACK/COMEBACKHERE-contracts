@@ -278,3 +278,18 @@ all proofs need regeneration.
   the tree) means a tree with 2n−1 addresses will evaluate `is_blocked_with_proof`
   as `true` for the last address even with the proof for its duplicate. This is
   expected behavior and consistent with standard Merkle tree padding.
+
+
+## Exact proof encoding and bounds (#1088)
+
+A proof is an ordered `Vec<BytesN<32>>` of sibling hashes, leaf-to-root. For
+each sibling, the current node and the sibling are sorted by their byte arrays
+and concatenated, then `sha256` is applied; the result is compared with the
+stored root.
+
+- **Leaf**: `sha256(address.to_xdr(env))`
+- **Internal node**: `sha256(min(a,b) || max(a,b))` (byte-wise ordering)
+- **Proof length**: 0 to `MAX_MERKLE_PROOF_LEN` (32) siblings. Longer proofs are
+  rejected with `ComplianceError::MalformedProof`.
+- **Empty proof**: valid only when the leaf hash equals the root (single-leaf
+  tree). With no root set, `is_blocked_with_proof` returns `false`.
