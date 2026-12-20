@@ -499,3 +499,8 @@ address. The `.unwrap_or(0)` in `signer_weight`'s implementation is the contract
 unregistered addresses are silently treated as having zero weight and will be
 rejected by `require_authorized_signer` before they can influence any approval
 accumulation.
+
+
+## Pending admin expiry (#1089)
+
+Unaccepted admin nominations expire after 7 days (`PENDING_ADMIN_EXPIRY_SECS`). `get_pending_admin` returns the nominee and expiry timestamp; `accept_admin` rejects expired or superseded transfers with `PendingAdminExpired`.
