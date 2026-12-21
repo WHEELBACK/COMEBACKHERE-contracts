@@ -70,7 +70,7 @@ uniqueness tests are per-contract and why no global key registry is needed.
 
 | Contract | Key enum | Location | Variants |
 |---|---|---|---|
-| Invoice (escrow + refund records) | `invoice::DataKey` | `contracts/invoice/src/invoice.rs` | 14 |
+| Invoice (escrow + refund records) | `invoice::DataKey` | `contracts/invoice/src/invoice.rs` | 29 |
 | Treasury (escrow, settlements, signers, roles) | `multisig::DataKey` (re-exported as `treasury::DataKey`) | `crates/multisig/src/lib.rs` | 27 |
 | Compliance (allowlist/blocklist) | `compliance::DataKey` | `contracts/compliance/src/lib.rs` | 22 |
 | Settlement workflow (orchestrator) | `settlement_workflow::DataKey` | `contracts/settlement-workflow/src/lib.rs` | 11 |
@@ -206,6 +206,23 @@ contracts.
   recorded (the constructor never ran).
 - The key is an appended variant, so no existing variant was renumbered,
   reordered or repurposed.
+
+### Schema version key — invoice contract (issue #1139)
+
+The invoice contract exposes the same `get_schema_version` entrypoint as
+compliance, treasury and the settlement workflow, so upgrade verification uses
+one pattern across contracts.
+
+- `DataKey::SchemaVersion` — an instance-storage key holding a `u32`, written
+  once by `initialize` and never mutated afterwards. Readable via
+  `get_schema_version`, which returns the stored value (`1` when the key is
+  unset, i.e. for a deployment from before schema versioning).
+- **Current version: `2`** (`CURRENT_SCHEMA_VERSION` in
+  `contracts/invoice/src/invoice.rs`). v2 is the generation whose
+  `invoice_created` payload and `Invoice` record carry `token_address`
+  (see docs/event-schema.md); v1 is the pre-token shape.
+- The key is an appended variant, so no existing variant was renumbered,
+  reordered or repurposed and previously stored data keeps its meaning.
 
 ## Change procedure
 

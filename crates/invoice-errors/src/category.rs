@@ -66,7 +66,8 @@ impl InvoiceError {
             | DiscountExceedsAmount
             | DiscountDeadlineAfterExpiry
             | MemoTooLong
-            | InvalidLateFee => C::Validation,
+            | InvalidLateFee
+            | CooldownTooLong => C::Validation,
 
             NotRefundRequested | RefundTransferFailed | RefundTokenNotSet | RefundFeeTooHigh
             | RefundWindowClosed => C::Refund,

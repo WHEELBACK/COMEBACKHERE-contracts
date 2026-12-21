@@ -1,16 +1,19 @@
 use crate::events;
 use crate::events::{
-    GraceWindowUpdatedEvent, InvoiceExpiryExtendedEvent, MaxOpenInvoicesUpdatedEvent,
-    MerchantMaxOpenInvoicesUpdatedEvent, RefundWindowUpdatedEvent,
+    CreationCooldownUpdatedEvent, GraceWindowUpdatedEvent, InvoiceExpiryExtendedEvent,
+    MaxOpenInvoicesUpdatedEvent, MerchantMaxOpenInvoicesUpdatedEvent, RefundWindowUpdatedEvent,
 };
-use crate::invoice::{INVOICE_TTL_EXTEND_TO, INVOICE_TTL_THRESHOLD};
+use crate::invoice::{
+    CURRENT_SCHEMA_VERSION, INVOICE_TTL_EXTEND_TO, INVOICE_TTL_THRESHOLD,
+    MAX_CREATION_COOLDOWN_SECONDS,
+};
 use crate::refund::{configured_network_fee, MAX_REFUND_NETWORK_FEE};
 use crate::validation::{require_admin, require_role};
 use crate::{
     DataKey, Invoice, InvoiceContract, InvoiceContractArgs, InvoiceContractClient, InvoiceError,
     InvoiceRole, InvoiceStatus,
 };
-use soroban_sdk::{contractimpl, Address, Env};
+use soroban_sdk::{contractimpl, Address, BytesN, Env};
 
 /// Maximum duration (in seconds) by which an invoice expiry may be extended:
 /// five years (5 * 365 * 86_400 = 157_680_000 seconds).
@@ -26,7 +29,100 @@ impl InvoiceContract {
         env.storage().instance().set(&DataKey::Admin, &admin);
         env.storage().instance().set(&DataKey::InvoiceCount, &0u64);
         env.storage().instance().set(&DataKey::Paused, &false);
+        // #1139: record the storage/ABI generation so clients and upgrade
+        // checks can read it back via `get_schema_version`.
+        env.storage()
+            .instance()
+            .set(&DataKey::SchemaVersion, &CURRENT_SCHEMA_VERSION);
         Ok(())
+    }
+
+    // --- #1139: schema version read ---
+
+    /// Return the storage schema version written by `initialize`
+    /// ([`CURRENT_SCHEMA_VERSION`] for a fresh deployment).
+    ///
+    /// Off-chain clients use this to detect which ABI generation they are
+    /// talking to before attempting any storage migration, and the upgrade
+    /// runbook uses it as the post-upgrade read check; see
+    /// docs/STORAGE_VERSIONING.md and docs/upgrade-guide.md.
+    pub fn get_schema_version(env: Env) -> u32 {
+        env.storage()
+            .instance()
+            .get(&DataKey::SchemaVersion)
+            .unwrap_or(1)
+    }
+
+    // --- #1138: admin-gated in-place upgrade ---
+
+    /// Replace this contract's WASM after authenticating the stored admin.
+    ///
+    /// Storage (instance and persistent) is preserved; the contract ID is
+    /// unchanged. Schema migration stays a separate, explicit decision — this
+    /// entrypoint only swaps the executed code, per docs/upgrade-guide.md.
+    ///
+    /// # Errors
+    /// - [`InvoiceError::Unauthorized`] if `admin` is not the stored administrator.
+    ///
+    /// # Events
+    /// Emits `("contract_upgraded",) → admin: Address`.
+    pub fn upgrade(
+        env: Env,
+        admin: Address,
+        new_wasm_hash: BytesN<32>,
+    ) -> Result<(), InvoiceError> {
+        require_admin(&env, &admin)?;
+        env.deployer().update_current_contract_wasm(new_wasm_hash);
+        events::contract_upgraded(&env, &admin);
+        Ok(())
+    }
+
+    // --- #1140: merchant creation cooldown admin config ---
+
+    /// Set the minimum number of seconds a merchant must wait between
+    /// successive `create_invoice` / `batch_create_invoice` calls.
+    ///
+    /// `seconds` must be at most [`MAX_CREATION_COOLDOWN_SECONDS`] (30 days);
+    /// larger values are rejected with `InvoiceError::CooldownTooLong`. Pass `0`
+    /// to disable the cooldown (the default).
+    ///
+    /// Emits `("creation_cooldown_updated",) → CreationCooldownUpdatedEvent`
+    /// carrying the old and new values.
+    ///
+    /// Callable by the admin or an `InvoiceRole::ConfigManager` (#879).
+    pub fn set_creation_cooldown(
+        env: Env,
+        admin: Address,
+        seconds: u64,
+    ) -> Result<(), InvoiceError> {
+        require_role(&env, &admin, InvoiceRole::ConfigManager)?;
+        if seconds > MAX_CREATION_COOLDOWN_SECONDS {
+            return Err(InvoiceError::CooldownTooLong);
+        }
+        let old_seconds: u64 = env
+            .storage()
+            .instance()
+            .get(&DataKey::CreationCooldown)
+            .unwrap_or(0u64);
+        env.storage()
+            .instance()
+            .set(&DataKey::CreationCooldown, &seconds);
+        events::creation_cooldown_updated(
+            &env,
+            &CreationCooldownUpdatedEvent {
+                old_seconds,
+                new_seconds: seconds,
+            },
+        );
+        Ok(())
+    }
+
+    /// Return the merchant creation cooldown in seconds (0 = disabled).
+    pub fn get_creation_cooldown(env: Env) -> u64 {
+        env.storage()
+            .instance()
+            .get(&DataKey::CreationCooldown)
+            .unwrap_or(0u64)
     }
 
     // --- #55: configurable grace window ---

@@ -4,7 +4,10 @@ use crate::validation::{
     require_payer_not_merchant, require_positive_amount, require_usdc_precision,
     require_valid_payment_link_hash,
 };
-use crate::{append_history, payer_index_add, pending_index_add, pending_index_remove};
+use crate::{
+    append_history, payer_index_add, pending_index_add, pending_index_remove,
+    require_creation_cooldown_elapsed, record_creation_timestamp,
+};
 use crate::{
     DataKey, Invoice, InvoiceContract, InvoiceContractArgs, InvoiceContractClient, InvoiceError,
     InvoiceStatus, InvoiceSummary, MaybeAddress, MaybeBytes, MAX_PAGE_LIMIT,
@@ -103,6 +106,9 @@ impl InvoiceContract {
                 return Err(InvoiceError::DuplicateNonce);
             }
         }
+
+        // #1140: enforce the admin-configured per-merchant creation cooldown.
+        require_creation_cooldown_elapsed(&env, &merchant)?;
 
         create_invoice_record(
             &env,
@@ -307,11 +313,46 @@ impl InvoiceContract {
     }
 
     /// Return all IDs currently in the pending index.
+    ///
+    /// Potentially large: the pending index grows with every unpaid invoice,
+    /// so this read is unbounded and exists for compatibility with existing
+    /// callers. Prefer [`Self::get_pending_ids_page`], which returns a bounded
+    /// slice of the same index.
     pub fn get_pending_ids(env: Env) -> Vec<u64> {
         env.storage()
             .persistent()
             .get(&DataKey::PendingIndex)
             .unwrap_or_else(|| Vec::new(&env))
+    }
+
+    /// #1142: return one bounded page of the pending index.
+    ///
+    /// `start` is a zero-based offset into the index and `limit` caps the
+    /// returned slice at [`MAX_PAGE_LIMIT`] entries — the documented maximum
+    /// range. A `limit` above the cap is clamped rather than rejected, and a
+    /// `start` past the end of the index returns an empty page, so a large
+    /// pending set can never exceed Soroban's return-size or metering limits.
+    /// Page through the index by advancing `start` by the previous page's
+    /// length; an empty page means the index is exhausted.
+    pub fn get_pending_ids_page(env: Env, start: u64, limit: u64) -> Vec<u64> {
+        let ids: Vec<u64> = env
+            .storage()
+            .persistent()
+            .get(&DataKey::PendingIndex)
+            .unwrap_or_else(|| Vec::new(&env));
+        let len = ids.len() as u64;
+        if start >= len {
+            return Vec::new(&env);
+        }
+        let capped = limit.min(u64::from(MAX_PAGE_LIMIT));
+        let end = start.saturating_add(capped).min(len);
+        let mut page = Vec::new(&env);
+        for i in start..end {
+            if let Some(id) = ids.get(i as u32) {
+                page.push_back(id);
+            }
+        }
+        page
     }
 
     /// #1146: return the total number of invoices created for `merchant`.
@@ -590,6 +631,9 @@ pub(crate) fn create_invoice_record(
     crate::bump_persistent(env, &merchant_count_key);
 
     pending_index_add(env, id);
+    // #1140: record this creation as the merchant's latest, so the next
+    // create/batch-create within `CreationCooldown` is rejected.
+    record_creation_timestamp(env, merchant);
     events::invoice_created(env, id, &invoice);
     Ok(id)
 }

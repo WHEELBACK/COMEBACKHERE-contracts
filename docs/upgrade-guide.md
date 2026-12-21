@@ -122,6 +122,13 @@ must be added (and deployed once, the ordinary way) before an in-place
 upgrade is possible at all; retrofit it well ahead of the actual upgrade you
 need to perform, not during it.
 
+The invoice contract exposes the same entrypoint (#1138):
+`upgrade(admin, new_wasm_hash)` swaps the WASM behind the invoice contract's
+ID after authenticating the stored admin, emits `("contract_upgraded",) →
+admin`, and leaves invoice records and indexes untouched. Invoke it the same
+way, with `--id "$INVOICE_ID"` and the `--admin` argument naming the stored
+administrator.
+
 ### Step 4 — Verify
 
 ```sh
@@ -131,6 +138,12 @@ stellar contract invoke \
   --network "$NETWORK" \
   -- get_schema_version   # or any read-only entrypoint proving the new code path
 ```
+
+The invoice contract reports its own generation the same way (#1139): invoke
+`get_schema_version` against `$INVOICE_ID` and expect `2`
+(`CURRENT_SCHEMA_VERSION`); a value of `1` identifies a pre-token-schema
+deployment. Cross-check the `contract_upgraded` event emitted by the invoice
+upgrade itself before declaring the swap complete.
 
 Cross-check against events emitted by the upgrade itself, and confirm a
 sample of pre-upgrade state (e.g. an existing `Settlement`) still reads back

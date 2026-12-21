@@ -132,6 +132,7 @@ fn every_variant_serializes_uniquely() {
             ),
         ),
         ("TotalRefunded", xdr(&env, DataKey::TotalRefunded)),
+        ("SchemaVersion", xdr(&env, DataKey::SchemaVersion)),
     ]);
 }
 
@@ -166,6 +167,7 @@ fn unit_variants_are_distinct() {
         ("PendingIndex", xdr(&env, DataKey::PendingIndex)),
         ("CreationCooldown", xdr(&env, DataKey::CreationCooldown)),
         ("RefundWindow", xdr(&env, DataKey::RefundWindow)),
+        ("SchemaVersion", xdr(&env, DataKey::SchemaVersion)),
         (
             "RefundRequestIndex",
             xdr(&env, DataKey::RefundRequestIndex),

@@ -61,6 +61,8 @@ all entrypoints in `contracts/invoice/src/entrypoints/` call through these helpe
 | `merchant_max_open_updated` | `(Symbol,)` | `MerchantMaxOpenInvoicesUpdatedEvent` | `set_merchant_max_open_invoices` |
 | `refund_window_updated` | `(Symbol,)` | `RefundWindowUpdatedEvent` | `set_refund_window` |
 | `invoice_transferred` | `(Symbol, id: u64)` | `InvoiceTransferredEvent` | `transfer_invoice` |
+| `contract_upgraded` | `(Symbol,)` | `Address` (admin) | `upgrade` |
+| `creation_cooldown_updated` | `(Symbol,)` | `CreationCooldownUpdatedEvent` (`old_seconds: u64, new_seconds: u64`) | `set_creation_cooldown` |
 
 **`Invoice`** (`contracts/invoice/src/invoice.rs`):
 `id: u64`, `merchant: Address`, `amount_usdc: i128`, `gross_usdc: i128`,
