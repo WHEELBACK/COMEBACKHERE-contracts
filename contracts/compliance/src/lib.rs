@@ -1,3 +1,15 @@
+/// Maximum number of sibling hashes accepted by `is_blocked_with_proof`.
+/// 32 levels cover a tree of 2^32 leaves, far beyond any realistic blocklist.
+pub const MAX_MERKLE_PROOF_LEN: u32 = 32;
+
+/// Validate a Merkle proof's shape before verification. Empty proofs are valid
+/// only for a single-leaf tree; oversized proofs are rejected with a typed error.
+pub fn validate_merkle_proof_len(len: u32) -> Result<(), ComplianceError> {
+    if len > MAX_MERKLE_PROOF_LEN {
+        return Err(ComplianceError::MalformedProof);
+    }
+    Ok(())
+}
 //! Compliance contract — admin-managed allowlist and blocklist for the COMEBACKHERE protocol.
 //!
 //! # Module layout
