@@ -1,7 +1,7 @@
 # Security Policy
 
 ## Supported versions
-
+''''''''''''''''''
 Only the latest release on `main` receives security fixes.
 
 | Version | Supported |
