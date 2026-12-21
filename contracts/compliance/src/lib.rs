@@ -64,6 +64,8 @@ pub enum DataKey {
     Admin,
     /// Staged address for the two-step admin transfer (`transfer_admin` / `accept_admin`).
     PendingAdmin,
+    /// Expiry timestamp (unix seconds) of the pending admin transfer (#1089).
+    PendingAdminExpiry,
     /// Reserved for a future operator role; not yet used by any entrypoint.
     Operator,
     /// Persistent flag: address is on the protocol allowlist.
@@ -1013,6 +1015,7 @@ impl ComplianceContract {
         env.storage()
             .instance()
             .set(&DataKey::PendingAdmin, &new_admin);
+        env.storage().instance().set(&DataKey::PendingAdminExpiry, &(env.ledger().timestamp() + PENDING_ADMIN_EXPIRY_SECS));
         env.events()
             .publish((Symbol::new(&env, "admin_transfer_initiated"),), new_admin);
         Ok(())
@@ -1039,6 +1042,7 @@ impl ComplianceContract {
             .get(&DataKey::PendingAdmin)
             .ok_or(ComplianceError::NoPendingAdmin)?;
         env.storage().instance().remove(&DataKey::PendingAdmin);
+        env.storage().instance().remove(&DataKey::PendingAdminExpiry);
         env.events()
             .publish((Symbol::new(&env, "admin_transfer_cancelled"),), pending);
         Ok(())

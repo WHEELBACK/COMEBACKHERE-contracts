@@ -375,3 +375,8 @@ The [supporting-contract threat model](security/supporting-contracts-threat-mode
 assets, authority, state machines, and review priorities for contracts outside
 the current external audit engagement. It is follow-up material, not an
 expansion of the audit scope or a claim that those contracts have been audited.
+
+
+## Pending admin expiry (#1089)
+
+Unaccepted admin nominations expire after 7 days (`PENDING_ADMIN_EXPIRY_SECS`). `get_pending_admin` returns the nominee and expiry timestamp; `accept_admin` rejects expired or superseded transfers with `PendingAdminExpired`.

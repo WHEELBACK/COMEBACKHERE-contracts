@@ -433,3 +433,8 @@ enumeration. Addresses follow first-tracked insertion order, including historica
 entries whose status has changed. Zero limit or a start at/past the tracked count
 returns an empty vector; addition saturates at the count. The index is bounded by
 `MAX_TRACKED_ADDRESSES` (2,000); reads do not add entries or bypass this cap.
+
+
+## Pending admin expiry (#1089)
+
+Unaccepted admin nominations expire after 7 days (`PENDING_ADMIN_EXPIRY_SECS`). `get_pending_admin` returns the nominee and expiry timestamp; `accept_admin` rejects expired or superseded transfers with `PendingAdminExpired`.
