@@ -1,0 +1,20 @@
+name: Event Schema Drift Check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    paths:
+      - "contracts/*/src/**"
+      - "docs/event-schema.md"
+      - "scripts/check-event-schema-drift.py"
+
+jobs:
+  event-schema-drift:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check event schema drift across all contracts
+        run: python3 scripts/check-event-schema-drift.py
