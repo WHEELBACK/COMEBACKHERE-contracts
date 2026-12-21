@@ -286,7 +286,7 @@ documented as non-mutating.
 | Treasury | `Settlement`, `HoldExpiry`, `Dispute` | **Yes** (#1166, #920) | Resolved — settlement and dispute paths bump TTL on every touched key, plus admin `bump_settlement_ttl` |
 | Dispute-resolver (treasury `disputes.rs`) | `Dispute`, `SettlementDisputes`, `Settlement` | **Yes** (#920) | Resolved — dispute lifecycle bumps TTL on every touched key |
 | Compliance | `Allowed`, `Blocked`, `AllowedUntil`, `BlockedUntil`, `BlockReason` | No | **Genuine gap** — stale `Blocked`/`Allowed` entries can archive |
-| Invoice | `Invoice` and secondary indices | No | Acceptable — bounded lifecycle, archival is the intended terminal state |
+| Invoice | `Invoice` and secondary indices | **Yes** (#713, #1137) | Remediated — batch and single-invoice write paths both bump TTL via shared helpers |
 | Settlement-workflow | none persistent | N/A | No gap |
 | Oracle-adapter | price feed / config keys | Yes — automatic bump on every persistent write | **Resolved (#929)** — threshold-gated `extend_ttl`; zero-balance states handled defensively (#930) |
 | Recovery-manager | `Balance(Address)` | **Yes** (#1114) | Resolved — writes and `balance` reads bump TTL via `bump_balance_ttl` |
@@ -325,6 +325,21 @@ the reference implementation for the two follow-ups.)
 `DataKey::Invoice(id)` they write, using `INVOICE_TTL_THRESHOLD = 518_400`
 (~30 days) and `INVOICE_TTL_EXTEND_TO = 1_036_800` (~60 days) ledgers, both
 defined in `contracts/invoice/src/invoice.rs`.
+
+## Invoice single-invoice write paths (#1137)
+
+All single-invoice entrypoints (`create_invoice`, `mark_paid`, `cancel_invoice`,
+`release_escrow`, `extend_expiry`, `amend_invoice`, `request_refund`,
+`approve_refund`, `reject_refund`, `process_refund`) now extend TTL on every
+persistent key they touch via the shared `bump_persistent` / `bump_invoice_ttl`
+helpers in `contracts/invoice/src/lib.rs`.
+
+Keys covered: `Invoice(u64)`, `MerchantNonce(Address, u64)`,
+`MerchantInvoiceIndex(Address, u64)`, `MerchantInvoiceCount(Address)`,
+`InvoiceHistory(u64)`, `PendingIndex`, `RefundBreakdown(u64)`,
+`PayerIndexCount(Address)`, `PayerIndexEntry(Address, u64)`.
+
+The invoice section of the summary table is updated accordingly:
 
 ## Storage-layout remediation (#965)
 

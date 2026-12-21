@@ -153,6 +153,9 @@ jobs:
       - name: Check wasm size regression
         run: bash scripts/check-wasm-size.sh --markdown wasm-size.md target/wasm32v1-none/release/treasury.wasm
 
+      - name: Check per-contract WASM size baselines
+        run: bash scripts/check-wasm-size-baselines.sh
+
       - name: Comment wasm size diff
         if: github.event_name == 'pull_request'
         # Informational only; PRs from forks get a read-only token and can't comment.
