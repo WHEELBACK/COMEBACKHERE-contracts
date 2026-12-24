@@ -18,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+#### Repository
+- Added a `CHANGELOG.md` note for the latest repository update.
+
 #### Compliance Contract
 - `cancel_admin_transfer` (#611): current admin can revoke a pending `transfer_admin` nomination; emits `admin_transfer_cancelled`.
 - `migrate` (#610): admin-only, idempotent schema migration entrypoint. Schema version bumped 1 → 2 (no data layout change; v1 storage is migrated by rewriting the version marker). Rejects unexpected stored versions with `UnexpectedSchemaVersion`.
